@@ -1,0 +1,91 @@
+import { Head, usePage, router } from '@inertiajs/react';
+import { useState } from 'react';
+import { UtensilsCrossed, Lock, User, ArrowRight } from 'lucide-react';
+
+export default function Login() {
+    const [codigo, setCodigo] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        setLoading(true);
+        setError('');
+
+        router.post(route('garcom.login'), { codigo }, {
+            onSuccess: () => {
+                setLoading(false);
+            },
+            onError: (errors) => {
+                setLoading(false);
+                setError('Código inválido! Tente novamente.');
+            }
+        });
+    };
+
+    return (
+        <div className="min-h-screen bg-gradient-to-br from-violet-600 via-purple-600 to-indigo-700 flex items-center justify-center p-4">
+            <Head title="Login Garçom" />
+
+            <div className="w-full max-w-md">
+                {/* Logo */}
+                <div className="text-center mb-8">
+                    <div className="inline-flex items-center justify-center w-20 h-20 bg-white/20 rounded-3xl backdrop-blur-sm mb-4 shadow-2xl">
+                        <UtensilsCrossed className="w-10 h-10 text-white" />
+                    </div>
+                    <h1 className="text-3xl font-black text-white">App Garçom</h1>
+                    <p className="text-purple-200 mt-2">Faça login para começar</p>
+                </div>
+
+                {/* Form */}
+                <div className="bg-white rounded-3xl shadow-2xl p-8">
+                    <form onSubmit={handleSubmit} className="space-y-6">
+                        <div>
+                            <label className="block text-sm font-semibold text-gray-700 mb-2">
+                                Seu Código de Acesso
+                            </label>
+                            <div className="relative">
+                                <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                                    <User className="w-5 h-5 text-gray-400" />
+                                </div>
+                                <input
+                                    type="text"
+                                    value={codigo}
+                                    onChange={(e) => setCodigo(e.target.value)}
+                                    placeholder="Digite seu código"
+                                    className="w-full pl-12 pr-4 py-4 text-lg border-2 border-gray-200 rounded-2xl focus:border-violet-500 focus:ring-4 focus:ring-violet-100 transition-all text-center tracking-widest font-mono"
+                                    autoFocus
+                                />
+                            </div>
+                        </div>
+
+                        {error && (
+                            <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-xl text-sm text-center">
+                                {error}
+                            </div>
+                        )}
+
+                        <button
+                            type="submit"
+                            disabled={loading || !codigo}
+                            className="w-full bg-gradient-to-r from-violet-500 to-purple-500 text-white font-bold py-4 rounded-2xl hover:from-violet-600 hover:to-purple-600 transition-all shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                        >
+                            {loading ? (
+                                <span className="w-5 h-5 border-3 border-white border-t-transparent rounded-full animate-spin"></span>
+                            ) : (
+                                <>
+                                    Entrar
+                                    <ArrowRight className="w-5 h-5" />
+                                </>
+                            )}
+                        </button>
+                    </form>
+
+                    <p className="text-center text-sm text-gray-500 mt-6">
+                        Solicite seu código ao administrador do sistema
+                    </p>
+                </div>
+            </div>
+        </div>
+    );
+}

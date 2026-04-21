@@ -1,0 +1,200 @@
+<?php
+
+use App\Http\Controllers\AuditoriaController;
+use App\Http\Controllers\BalcaoController;
+use App\Http\Controllers\CardapioItemController;
+use App\Http\Controllers\CategoriaController;
+use App\Http\Controllers\ClienteController;
+use App\Http\Controllers\CaixaController;
+use App\Http\Controllers\ConfigSystemController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DreController;
+use App\Http\Controllers\EstoqueController;
+use App\Http\Controllers\FechamentoController;
+use App\Http\Controllers\GarcomAppController;
+use App\Http\Controllers\GarcomController;
+use App\Http\Controllers\GarcomLoginController;
+use App\Http\Controllers\ImpressaoController;
+use App\Http\Controllers\KDSController;
+use App\Http\Controllers\MesaController;
+use App\Http\Controllers\PDVController;
+use App\Http\Controllers\PedidoController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RelatoriosController;
+use App\Http\Controllers\ReservaController;
+use App\Http\Controllers\SetorController;
+use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
+
+Route::get('/', function () {
+    return Inertia::render('Welcome', [
+        'canLogin' => Route::has('login'),
+        'canRegister' => Route::has('register'),
+        'laravelVersion' => Application::VERSION,
+        'phpVersion' => PHP_VERSION,
+    ]);
+});
+
+// App Garçom (Mobile) - Rotas Públicas
+Route::get('/app/garcom/login', [GarcomLoginController::class, 'showLogin'])->name('garcom.login');
+Route::post('/app/garcom/login', [GarcomLoginController::class, 'login'])->name('garcom.login.post');
+Route::post('/app/garcom/logout', [GarcomLoginController::class, 'logout'])->name('garcom.logout');
+Route::get('/app/garcom', [GarcomLoginController::class, 'index'])->name('garcom.app.index');
+Route::get('/app/garcom/{mesa}', [GarcomLoginController::class, 'atenderMesa'])->name('garcom.app.mesa');
+Route::post('/app/garcom/{pedido}/adicionar', [GarcomAppController::class, 'adicionarItem'])->name('garcom.app.adicionar');
+Route::delete('/app/garcom/item/{item}', [GarcomAppController::class, 'removerItem'])->name('garcom.app.remover');
+Route::post('/app/garcom/{pedido}/fechar', [GarcomAppController::class, 'fecharPedido'])->name('garcom.app.fechar');
+Route::post('/app/garcom/mesa/{mesa}/encerrar', [GarcomLoginController::class, 'encerrarAtendimento'])->name('garcom.app.encerrar');
+
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/mesas', [MesaController::class, 'index'])->name('mesas.index');
+    Route::post('/mesas', [MesaController::class, 'store'])->name('mesas.store');
+    Route::put('/mesas/{mesa}', [MesaController::class, 'update'])->name('mesas.update');
+    Route::post('/mesas/{mesa}/abrir', [MesaController::class, 'abrir'])->name('mesas.abrir');
+    Route::post('/mesas/{mesa}/confirmar-chegada', [MesaController::class, 'confirmarChegada'])->name('mesas.confirmar-chegada');
+    Route::post('/mesas/{mesa}/transferir', [MesaController::class, 'transferir'])->name('mesas.transferir');
+    Route::post('/mesas/{mesa}/agrupar', [MesaController::class, 'agrupar'])->name('mesas.agrupar');
+    Route::post('/mesas/{mesa}/desagrupar', [MesaController::class, 'desagrupar'])->name('mesas.desagrupar');
+    Route::post('/pedidos/{pedido}/mover-itens', [MesaController::class, 'moverItens'])->name('pedidos.mover-itens');
+
+    // Rotas PDV
+    Route::get('/pdv/{mesa}', [PDVController::class, 'show'])->name('pdv.show');
+    Route::post('/pdv/{pedido}/adicionar', [PDVController::class, 'adicionarItem'])->name('pdv.adicionar');
+    Route::put('/pdv/item/{item}', [PDVController::class, 'updateItem'])->name('pdv.update-item');
+    Route::put('/pdv/item/{item}/quantidade', [PDVController::class, 'updateQuantidade'])->name('pdv.update-quantidade');
+    Route::delete('/pdv/item/{item}', [PDVController::class, 'removerItem'])->name('pdv.remover');
+    Route::post('/pdv/item/{item}/cancelar', [PDVController::class, 'cancelarItem'])->name('pdv.cancelar-item');
+    Route::post('/pdv/{pedido}/fechar', [PDVController::class, 'fecharConta'])->name('pdv.fechar');
+    Route::post('/pdv/{mesa}/cancelar', [PDVController::class, 'cancelarPedido'])->name('pdv.cancelar');
+
+    // Balcão / Venda Rápida
+    Route::get('/balcao', [BalcaoController::class, 'index'])->name('balcao.index');
+    Route::post('/balcao/finalizar', [BalcaoController::class, 'carrinho'])->name('balcao.finalizar');
+
+    Route::get('/pdv/{pedido}/fechamento', [FechamentoController::class, 'show'])->name('pdv.fechamento');
+    Route::post('/pdv/{pedido}/pagamento', [FechamentoController::class, 'processarPagamento'])->name('pdv.pagamento');
+    Route::post('/pdv/{pedido}/dividir', [FechamentoController::class, 'dividirConta'])->name('pdv.dividir');
+    Route::get('/pdv/{pedido}/comanda', [FechamentoController::class, 'imprimirComanda'])->name('pdv.comanda');
+
+    Route::get('/pedidos', [PedidoController::class, 'index'])->name('pedidos.index');
+    Route::get('/cardapio', [CardapioItemController::class, 'index'])->name('cardapio.index');
+    Route::get('/estoque', [EstoqueController::class, 'index'])->name('estoque.index');
+    Route::get('/estoque/alertas', [EstoqueController::class, 'alertasEstoque'])->name('estoque.alertas');
+    Route::post('/estoque/itens', [EstoqueController::class, 'storeItem'])->name('estoque.itens.store');
+    Route::put('/estoque/itens/{item}', [EstoqueController::class, 'updateItem'])->name('estoque.itens.update');
+    Route::delete('/estoque/itens/{item}', [EstoqueController::class, 'destroyItem'])->name('estoque.itens.destroy');
+    Route::post('/estoque/itens/{item}/entrada', [EstoqueController::class, 'adicionarEstoque'])->name('estoque.itens.entrada');
+    Route::post('/estoque/itens/{item}/saida', [EstoqueController::class, 'baixarEstoque'])->name('estoque.itens.saida');
+
+    Route::get('/ficha-tecnica', [EstoqueController::class, 'fichaTecnicaIndex'])->name('ficha.tecnica.index');
+    Route::post('/ficha-tecnica', [EstoqueController::class, 'storeFichaTecnica'])->name('ficha.tecnica.store');
+    Route::delete('/ficha-tecnica/{ficha}', [EstoqueController::class, 'destroyFichaTecnica'])->name('ficha.tecnica.destroy');
+    Route::get('/ficha-tecnica/custo/{produto}', [EstoqueController::class, 'calcularCustoProduto'])->name('ficha.tecnica.custo');
+
+    Route::get('/movimentacoes', [EstoqueController::class, 'movimentacoes'])->name('movimentacoes.index');
+
+    // KDS - Cozinha e Bar
+    Route::get('/cozinha', [KDSController::class, 'cozinha'])->name('cozinha.index');
+    Route::get('/bar', [KDSController::class, 'bar'])->name('bar.index');
+    Route::post('/kds/{item}/iniciar', [KDSController::class, 'iniciarItem'])->name('kds.iniciar');
+    Route::post('/kds/{item}/pronto', [KDSController::class, 'marcarPronto'])->name('kds.pronto');
+
+    // Painel Garçom
+    Route::get('/garcom', [GarcomController::class, 'index'])->name('garcom.index');
+    Route::post('/garcom/{item}/servir', [GarcomController::class, 'servirItem'])->name('garcom.servir');
+
+    Route::get('/relatorios', [RelatoriosController::class, 'index'])->name('relatorios.index');
+    Route::get('/relatorios/vendas', [RelatoriosController::class, 'vendas'])->name('relatorios.vendas');
+    Route::get('/relatorios/produtos', [RelatoriosController::class, 'produtos'])->name('relatorios.produtos');
+    Route::get('/relatorios/garcons', [RelatoriosController::class, 'garcons'])->name('relatorios.garcons');
+    Route::get('/relatorios/vendas/pdf', [RelatoriosController::class, 'vendasPdf'])->name('relatorios.vendas.pdf');
+    Route::get('/relatorios/produtos/pdf', [RelatoriosController::class, 'produtosPdf'])->name('relatorios.produtos.pdf');
+    Route::get('/relatorios/garcons/pdf', [RelatoriosController::class, 'garconsPdf'])->name('relatorios.garcons.pdf');
+    Route::get('/relatorios/cancelados', [RelatoriosController::class, 'cancelados'])->name('relatorios.cancelados');
+    Route::get('/relatorios/cancelados/pdf', [RelatoriosController::class, 'canceladosPdf'])->name('relatorios.cancelados.pdf');
+
+    Route::get('/dre', [DreController::class, 'index'])->name('dre.index');
+
+    // Auditoria
+    Route::get('/auditoria', [AuditoriaController::class, 'index'])->name('auditoria.index');
+    Route::get('/auditoria/{auditoria}', [AuditoriaController::class, 'show'])->name('auditoria.show');
+
+    // Caixa
+    Route::get('/caixa', [CaixaController::class, 'index'])->name('caixa.index');
+    Route::post('/caixa/abrir', [CaixaController::class, 'abrir'])->name('caixa.abrir');
+    Route::post('/caixa/fechar', [CaixaController::class, 'fechar'])->name('caixa.fechar');
+    Route::post('/caixa/movimento', [CaixaController::class, 'movimento'])->name('caixa.movimento');
+    Route::post('/caixa/venda', [CaixaController::class, 'registrarVenda'])->name('caixa.venda');
+    Route::get('/caixa/atual', [CaixaController::class, 'getCaixaAtual'])->name('caixa.atual');
+    Route::get('/caixa/movimentos', [CaixaController::class, 'getMovimentos'])->name('caixa.movimentos');
+    Route::get('/caixa/historico', [CaixaController::class, 'historico'])->name('caixa.historico');
+    Route::get('/caixa/{caixa}', [CaixaController::class, 'detalhes'])->name('caixa.detalhes');
+
+    // Configurações
+    Route::get('/configuracoes', [ConfigSystemController::class, 'index'])->name('configuracoes.index');
+    Route::post('/configuracoes', [ConfigSystemController::class, 'atualizar'])->name('configuracoes.atualizar');
+    Route::post('/configuracoes/logo', [ConfigSystemController::class, 'uploadLogo'])->name('configuracoes.logo');
+    Route::post('/configuracoes/caixa/abrir', [ConfigSystemController::class, 'abrirCaixa'])->name('configuracoes.caixa.abrir');
+    Route::post('/configuracoes/caixa/fechar', [ConfigSystemController::class, 'fecharCaixa'])->name('configuracoes.caixa.fechar');
+    Route::post('/configuracoes/caixa/fechar-e-abrir', [ConfigSystemController::class, 'fecharEAbrirNovo'])->name('configuracoes.caixa.fecharEAbrir');
+    Route::post('/configuracoes/caixa/movimentar', [ConfigSystemController::class, 'movimentarCaixa'])->name('configuracoes.caixa.movimentar');
+    Route::post('/configuracoes/backup', [ConfigSystemController::class, 'gerarBackup'])->name('configuracoes.backup');
+    Route::post('/configuracoes/usuarios', [ConfigSystemController::class, 'exportarUsuarios'])->name('configuracoes.usuarios.criar');
+    Route::put('/configuracoes/usuarios/{usuario}', [ConfigSystemController::class, 'atualizarUsuario'])->name('configuracoes.usuarios.atualizar');
+    Route::delete('/configuracoes/usuarios/{usuario}', [ConfigSystemController::class, 'excluirUsuario'])->name('configuracoes.usuarios.excluir');
+
+    // Impressão
+    Route::get('/impressao', [ImpressaoController::class, 'index'])->name('impressao.index');
+    Route::post('/impressao/comanda', [ImpressaoController::class, 'imprimirComanda'])->name('impressao.comanda');
+    Route::post('/impressao/testar', [ImpressaoController::class, 'testarImpressora'])->name('impressao.testar');
+
+    // Reservas
+    Route::get('/reservas', [ReservaController::class, 'index'])->name('reservas.index');
+    Route::post('/reservas', [ReservaController::class, 'store'])->name('reservas.store');
+    Route::put('/reservas/{reserva}', [ReservaController::class, 'update'])->name('reservas.update');
+    Route::delete('/reservas/{reserva}', [ReservaController::class, 'destroy'])->name('reservas.destroy');
+    Route::post('/reservas/{reserva}/confirmar', [ReservaController::class, 'confirmar'])->name('reservas.confirmar');
+    Route::post('/reservas/{reserva}/cancelar', [ReservaController::class, 'cancelar'])->name('reservas.cancelar');
+    Route::post('/reservas/{reserva}/concluir', [ReservaController::class, 'concluir'])->name('reservas.concluir');
+
+    // Clientes
+    Route::get('/clientes', [ClienteController::class, 'index'])->name('clientes.index');
+    Route::post('/clientes', [ClienteController::class, 'store'])->name('clientes.store');
+    Route::put('/clientes/{cliente}', [ClienteController::class, 'update'])->name('clientes.update');
+    Route::delete('/clientes/{cliente}', [ClienteController::class, 'destroy'])->name('clientes.destroy');
+
+    // Cadastros
+    Route::get('/cadastros', function () {
+        return Inertia::render('Cadastros/Index');
+    })->name('cadastros.index');
+
+    Route::prefix('cadastros')->group(function () {
+        Route::get('/produtos', [CardapioItemController::class, 'index'])->name('cadastros.produtos.index');
+        Route::post('/produtos', [CardapioItemController::class, 'store'])->name('cadastros.produtos.store');
+        Route::put('/produtos/{produto}', [CardapioItemController::class, 'update'])->name('cadastros.produtos.update');
+        Route::delete('/produtos/{produto}', [CardapioItemController::class, 'destroy'])->name('cadastros.produtos.destroy');
+
+        Route::get('/categorias', [CategoriaController::class, 'index'])->name('cadastros.categorias.index');
+        Route::post('/categorias', [CategoriaController::class, 'store'])->name('cadastros.categorias.store');
+        Route::put('/categorias/{categoria}', [CategoriaController::class, 'update'])->name('cadastros.categorias.update');
+        Route::delete('/categorias/{categoria}', [CategoriaController::class, 'destroy'])->name('cadastros.categorias.destroy');
+
+        Route::get('/setores', [SetorController::class, 'index'])->name('cadastros.setores.index');
+        Route::post('/setores', [SetorController::class, 'store'])->name('cadastros.setores.store');
+        Route::put('/setores/{setor}', [SetorController::class, 'update'])->name('cadastros.setores.update');
+        Route::delete('/setores/{setor}', [SetorController::class, 'destroy'])->name('cadastros.setores.destroy');
+    });
+});
+
+Route::middleware('auth')->group(function () {
+    // API Dashboard em tempo real
+    Route::get('/api/dashboard/vendas-hoje', [DashboardController::class, 'vendasHoje']);
+
+    Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+    Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+});
+
+require __DIR__.'/auth.php';

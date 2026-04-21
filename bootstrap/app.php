@@ -1,0 +1,77 @@
+<?php
+
+use App\Http\Middleware\HandleInertiaRequests;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        commands: __DIR__.'/../routes/console.php',
+        channels: __DIR__.'/../routes/channels.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->web(append: [
+            HandleInertiaRequests::class,
+            AddLinkHeadersForPreloadedAssets::class,
+        ]);
+    })
+    ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) {
+            $previous = $e->getPrevious();
+
+            if ($previous && str_contains($previous->getMessage(), 'does not support image input')) {
+                if ($request->inertia()) {
+                    return Inertia::render('Error', [
+                        'status' => 422,
+                        'message' => 'Erro ao processar imagem',
+                        'details' => 'O arquivo enviado não pode ser processado. Verifique se está enviando uma imagem válida (JPEG, PNG, JPG, GIF ou WEBP) no campo correto.',
+                    ])->toResponse($request)->setStatusCode(422);
+                }
+
+                return response()->json([
+                    'message' => 'Erro ao processar imagem. Verifique se está enviando uma imagem válida.',
+                    'error' => 'Arquivo não suportado',
+                ], 422);
+            }
+
+            if ($request->wantsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'message' => 'Registro não encontrado.',
+                    'error' => 'Não encontrado',
+                ], 404);
+            }
+
+            if ($request->inertia()) {
+                return Inertia::render('Error', [
+                    'status' => $e->getStatusCode(),
+                    'message' => 'Página não encontrada',
+                    'details' => 'A página que você está procurando não existe ou foi movida.',
+                ])->toResponse($request)->setStatusCode(404);
+            }
+        });
+
+        $exceptions->render(function (Throwable $e, Request $request) {
+            if ($request->inertia() && ! app()->environment('local')) {
+                $statusCode = 500;
+                if ($e instanceof HttpException) {
+                    $statusCode = $e->getStatusCode();
+                } elseif (method_exists($e, 'getCode') && $e->getCode() >= 400 && $e->getCode() < 600) {
+                    $statusCode = $e->getCode();
+                }
+
+                return Inertia::render('Error', [
+                    'status' => $statusCode,
+                    'message' => 'Ops! Algo deu errado',
+                    'details' => 'Ocorreu um erro inesperado. Por favor, tente novamente.',
+                ])->toResponse($request)->setStatusCode($statusCode);
+            }
+        });
+    })->create();
