@@ -9,7 +9,6 @@ use App\Http\Controllers\CaixaController;
 use App\Http\Controllers\ConfigSystemController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DreController;
-use App\Http\Controllers\EstoqueController;
 use App\Http\Controllers\FechamentoController;
 use App\Http\Controllers\GarcomAppController;
 use App\Http\Controllers\GarcomController;
@@ -113,20 +112,20 @@ Route::middleware(['auth', 'verified', 'tenant.active'])->group(function () {
 
     Route::get('/pedidos', [PedidoController::class, 'index'])->name('pedidos.index');
     Route::get('/cardapio', [CardapioItemController::class, 'index'])->name('cardapio.index');
-    Route::get('/estoque', [EstoqueController::class, 'index'])->name('estoque.index');
-    Route::get('/estoque/alertas', [EstoqueController::class, 'alertasEstoque'])->name('estoque.alertas');
-    Route::post('/estoque/itens', [EstoqueController::class, 'storeItem'])->name('estoque.itens.store');
-    Route::put('/estoque/itens/{item}', [EstoqueController::class, 'updateItem'])->name('estoque.itens.update');
-    Route::delete('/estoque/itens/{item}', [EstoqueController::class, 'destroyItem'])->name('estoque.itens.destroy');
-    Route::post('/estoque/itens/{item}/entrada', [EstoqueController::class, 'adicionarEstoque'])->name('estoque.itens.entrada');
-    Route::post('/estoque/itens/{item}/saida', [EstoqueController::class, 'baixarEstoque'])->name('estoque.itens.saida');
+    Route::get('/estoque', [\App\Http\Controllers\Estoque\IngredientesController::class, 'index'])->name('estoque.index');
+    Route::get('/estoque/alertas', [\App\Http\Controllers\Estoque\IngredientesController::class, 'alertas'])->name('estoque.alertas');
+    Route::post('/estoque/itens', [\App\Http\Controllers\Estoque\IngredientesController::class, 'store'])->name('estoque.itens.store');
+    Route::put('/estoque/itens/{item}', [\App\Http\Controllers\Estoque\IngredientesController::class, 'update'])->name('estoque.itens.update');
+    Route::delete('/estoque/itens/{item}', [\App\Http\Controllers\Estoque\IngredientesController::class, 'destroy'])->name('estoque.itens.destroy');
+    Route::post('/estoque/itens/{item}/entrada', [\App\Http\Controllers\Estoque\IngredientesController::class, 'adicionar'])->name('estoque.itens.entrada');
+    Route::post('/estoque/itens/{item}/saida', [\App\Http\Controllers\Estoque\IngredientesController::class, 'baixar'])->name('estoque.itens.saida');
 
-    Route::get('/ficha-tecnica', [EstoqueController::class, 'fichaTecnicaIndex'])->name('ficha.tecnica.index');
-    Route::post('/ficha-tecnica', [EstoqueController::class, 'storeFichaTecnica'])->name('ficha.tecnica.store');
-    Route::delete('/ficha-tecnica/{ficha}', [EstoqueController::class, 'destroyFichaTecnica'])->name('ficha.tecnica.destroy');
-    Route::get('/ficha-tecnica/custo/{produto}', [EstoqueController::class, 'calcularCustoProduto'])->name('ficha.tecnica.custo');
+    Route::get('/ficha-tecnica', [\App\Http\Controllers\Estoque\FichaTecnicaController::class, 'index'])->name('ficha.tecnica.index');
+    Route::post('/ficha-tecnica', [\App\Http\Controllers\Estoque\FichaTecnicaController::class, 'store'])->name('ficha.tecnica.store');
+    Route::delete('/ficha-tecnica/{ficha}', [\App\Http\Controllers\Estoque\FichaTecnicaController::class, 'destroy'])->name('ficha.tecnica.destroy');
+    Route::get('/ficha-tecnica/custo/{produto}', [\App\Http\Controllers\Estoque\FichaTecnicaController::class, 'calcularCusto'])->name('ficha.tecnica.custo');
 
-    Route::get('/movimentacoes', [EstoqueController::class, 'movimentacoes'])->name('movimentacoes.index');
+    Route::get('/movimentacoes', [\App\Http\Controllers\Estoque\MovimentacoesController::class, 'index'])->name('movimentacoes.index');
 
     // KDS - Cozinha e Bar
     Route::get('/cozinha', [KDSController::class, 'cozinha'])->name('cozinha.index');
