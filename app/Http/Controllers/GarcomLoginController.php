@@ -50,16 +50,23 @@ class GarcomLoginController extends Controller
             return redirect()->route('garcom.login');
         }
 
-        $mesas = Mesa::where('status', 'livre')->orWhere('status', 'ocupada')
+        $garcom = User::find($garcomId);
+        $empresaId = $garcom->empresa_id;
+
+        $mesas = Mesa::where('empresa_id', $empresaId)
+            ->whereIn('status', ['livre', 'ocupada', 'reservada'])
             ->orderBy('numero_mesa')
             ->with(['pedidos' => function ($query) {
                 $query->whereIn('status', ['pendente', 'em_preparo'])
-                    ->with('itens');
+                    ->with(['itens' => function ($q) {
+                        $q->whereNull('cancelado_em'); // exclui itens cancelados da contagem
+                    }]);
             }])
             ->get();
 
         foreach ($mesas as $mesa) {
-            $atendimento = Atendimento::where('mesa_id', $mesa->id)
+            $atendimento = Atendimento::withoutGlobalScopes()
+                ->where('mesa_id', $mesa->id)
                 ->where('status', 'ativo')
                 ->whereNull('encerrado_em')
                 ->with('garcom')
@@ -67,13 +74,12 @@ class GarcomLoginController extends Controller
             $mesa->atendente = $atendimento?->garcom;
         }
 
-        $garcom = User::find($garcomId);
-
         return inertia('GarcomApp/Index', [
             'mesas' => $mesas,
             'garcomLogado' => [
                 'id' => $garcomId,
                 'nome' => $garcomNome,
+                'empresa_id' => $empresaId,
             ],
         ]);
     }
@@ -87,43 +93,82 @@ class GarcomLoginController extends Controller
             return redirect()->route('garcom.login');
         }
 
-        $mesa->load(['pedidos' => function ($query) {
-            $query->whereIn('status', ['pendente', 'em_preparo'])
-                ->with('itens');
-        }]);
+        $garcom = User::find($garcomId);
 
-        $pedido = $mesa->pedidos->first();
-
-        if (! $pedido) {
-            $pedido = Pedido::create([
-                'mesa_id' => $mesa->id,
-                'garcom_id' => $garcomId,
-                'status' => 'pendente',
-                'total' => 0,
-            ]);
-            $mesa->update(['status' => 'ocupada']);
+        if ($mesa->empresa_id !== $garcom->empresa_id) {
+            abort(403, 'Acesso não autorizado.');
         }
 
-        $atendimentoExistente = Atendimento::where('mesa_id', $mesa->id)
+        $mesa->load(['pedidos' => function ($query) {
+            $query->whereIn('status', ['pendente', 'em_preparo'])
+                ->with('itens.item')
+                ->orderBy('comanda_numero');
+        }]);
+
+        $comandasAbertas = $mesa->pedidos;
+
+        // Mesa livre (sem comandas) → redireciona para o app do garçom
+        // para que o fluxo de abertura via modal seja respeitado.
+        // Não criamos pedido aqui para evitar duplicatas.
+        if ($comandasAbertas->isEmpty()) {
+            return redirect()->route('garcom.app.index')
+                ->with('info', 'A mesa está livre. Use o botão da mesa para abri-la.');
+        }
+
+        // Sempre mostra a lista de comandas para permitir adicionar novas (multicomandas)
+        return inertia('GarcomApp/Comandas', [
+            'mesa'        => $mesa,
+            'comandas'    => $comandasAbertas,
+            'garcomLogado'=> ['id' => $garcomId, 'nome' => $garcomNome, 'empresa_id' => $garcom->empresa_id],
+        ]);
+    }
+
+    public function atenderPedido(\App\Models\Pedido $pedido)
+    {
+        $garcomId = session('garcom_id');
+        $garcomNome = session('garcom_nome');
+
+        if (! $garcomId) {
+            return redirect()->route('garcom.login');
+        }
+
+        $garcom = User::find($garcomId);
+        $mesa = $pedido->mesa;
+
+        if ($mesa->empresa_id !== $garcom->empresa_id) {
+            abort(403, 'Acesso não autorizado.');
+        }
+
+        return $this->renderMesaComPedido($mesa, $pedido, $garcomId, $garcomNome);
+    }
+
+    private function renderMesaComPedido(Mesa $mesa, Pedido $pedido, $garcomId, $garcomNome)
+    {
+        // Buscar atendimento ATIVO (não encerrado)
+        $atendimentoExistente = Atendimento::withoutGlobalScopes()
+            ->where('mesa_id', $mesa->id)
             ->where('status', 'ativo')
             ->whereNull('encerrado_em')
             ->first();
 
-        $garcomAtual = User::find($garcomId);
-
-        if (! $atendimentoExistente) {
-            $atendimentoExistente = Atendimento::create([
-                'garcom_id' => $garcomId,
-                'mesa_id' => $mesa->id,
-                'pedido_id' => $pedido->id,
-                'status' => 'ativo',
-            ]);
+        // NÃO criar atendimento automaticamente! Só quem tem atendimento pode adicionar itens.
+        // Se já existe atendimento de outro garçom, mostra quem é e bloqueia.
+        $atendenteAtual = false;
+        $mostrarAtendente = false;
+        
+        if ($atendimentoExistente) {
+            if ((string) $atendimentoExistente->garcom_id === (string) $garcomId) {
+                $atendenteAtual = true;
+                $mostrarAtendente = false;
+            } else {
+                $mostrarAtendente = true;
+            }
         }
 
-        $categorias = Categoria::orderBy('nome')->get();
-
+        $categorias = Categoria::where('empresa_id', $mesa->empresa_id)->orderBy('nome')->get();
         foreach ($categorias as $categoria) {
             $categoria->itens = CardapioItem::where('categoria', $categoria->nome)
+                ->where('empresa_id', $mesa->empresa_id)
                 ->orderBy('nome')
                 ->get();
         }
@@ -132,18 +177,18 @@ class GarcomLoginController extends Controller
             $query->with('item');
         }]);
 
-        $atendenteAtual = $atendimentoExistente->garcom_id == $garcomId;
+        $comandasCount = Pedido::where('mesa_id', $mesa->id)
+            ->whereIn('status', ['pendente', 'em_preparo'])
+            ->count();
 
         return inertia('GarcomApp/Mesa', [
-            'mesa' => $mesa,
-            'pedido' => $pedido,
-            'categorias' => $categorias,
-            'garcomLogado' => [
-                'id' => $garcomId,
-                'nome' => $garcomNome,
-            ],
+            'mesa'          => $mesa,
+            'pedido'        => $pedido,
+            'categorias'    => $categorias,
+            'garcomLogado'  => ['id' => $garcomId, 'nome' => $garcomNome, 'empresa_id' => $mesa->empresa_id],
             'atendenteAtual' => $atendenteAtual,
-            'atendente' => $atendimentoExistente->garcom,
+            'atendente'     => $mostrarAtendente ? $atendimentoExistente->garcom : null,
+            'comandasCount' => $comandasCount,
         ]);
     }
 
@@ -151,7 +196,8 @@ class GarcomLoginController extends Controller
     {
         $garcomId = session('garcom_id');
 
-        $atendimento = Atendimento::where('mesa_id', $mesa->id)
+        $atendimento = Atendimento::withoutGlobalScopes()
+            ->where('mesa_id', $mesa->id)
             ->where('garcom_id', $garcomId)
             ->where('status', 'ativo')
             ->whereNull('encerrado_em')

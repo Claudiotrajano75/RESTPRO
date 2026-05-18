@@ -6,6 +6,7 @@ use App\Models\Pedido;
 use App\Models\PedidoItem;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
@@ -29,10 +30,13 @@ class PedidoItemAtualizadoEvent implements ShouldBroadcast
 
     public function broadcastOn(): array
     {
-        $channel = $this->item->setor ?? 'cozinha';
+        $setor = $this->item->setor ?? 'cozinha';
+        $empresaId = $this->pedido->empresa_id ?? $this->item->empresa_id;
 
+        // Canal privado por empresa: apenas usuários autenticados da empresa
+        // recebem eventos do KDS daquele setor.
         return [
-            new Channel("kds.{$channel}"),
+            new PrivateChannel("empresa.{$empresaId}.kds.{$setor}"),
         ];
     }
 

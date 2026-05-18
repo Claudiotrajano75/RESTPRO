@@ -3,42 +3,64 @@
 namespace App\Helpers;
 
 use App\Models\Configuracao;
+use App\Models\Empresa;
 
 class EmpresaHelper
 {
     public static function getNome(): string
     {
-        return Configuracao::get('restaurante_nome', 'RestPro');
+        $empresa = auth()->user()?->empresa;
+        return $empresa?->nome ?? Configuracao::get('restaurante_nome', 'RestPro');
+    }
+
+    public static function getEmpresa(): ?Empresa
+    {
+        return auth()->user()?->empresa;
     }
 
     public static function getLogo(): ?string
     {
-        return Configuracao::get('restaurante_logo');
+        $empresa = auth()->user()?->empresa;
+        return $empresa?->logo ?? Configuracao::get('restaurante_logo');
     }
 
     public static function getCnpj(): string
     {
-        return Configuracao::get('restaurante_cnpj', '');
+        $empresa = auth()->user()?->empresa;
+        return $empresa?->cnpj ?? Configuracao::get('restaurante_cnpj', '');
     }
 
     public static function getEndereco(): string
     {
-        return Configuracao::get('restaurante_endereco', '');
+        $empresa = auth()->user()?->empresa;
+        return $empresa?->endereco ?? Configuracao::get('restaurante_endereco', '');
     }
 
     public static function getTelefone(): string
     {
-        return Configuracao::get('restaurante_telefone', '');
+        $empresa = auth()->user()?->empresa;
+        return $empresa?->telefone ?? Configuracao::get('restaurante_telefone', '');
+    }
+
+    public static function getId(): ?int
+    {
+        return auth()->user()?->empresa_id;
     }
 
     public static function getAll(): array
     {
         return [
-            'nome' => self::getNome(),
-            'logo' => self::getLogo(),
-            'cnpj' => self::getCnpj(),
-            'endereco' => self::getEndereco(),
-            'telefone' => self::getTelefone(),
+            'id'                         => self::getId(),
+            'nome'                       => self::getNome(),
+            'logo'                       => self::getLogo(),
+            'cnpj'                       => self::getCnpj(),
+            'endereco'                   => self::getEndereco(),
+            'telefone'                   => self::getTelefone(),
+            // Configs financeiras (usadas pelo FechamentoModal)
+            'taxa_servico'               => (float) Configuracao::get('taxa_servico', 10),
+            'taxa_servico_ativa_padrao'  => (bool)  Configuracao::get('taxa_servico_ativa_padrao', true),
+            'couvert_valor'              => (float) Configuracao::get('couvert_valor', 0),
+            'couvert_ativo'              => (bool)  Configuracao::get('couvert_ativo', false),
         ];
     }
 }

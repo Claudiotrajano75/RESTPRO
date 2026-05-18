@@ -1,8 +1,11 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState, useEffect, useRef } from 'react';
 import { ChefHat, Clock, CheckCircle, PlayCircle, Flame, RefreshCw, Volume2 } from 'lucide-react';
+import { subscribeKds, unsubscribeKds } from '@/utils/realtime';
 
 export default function Cozinha({ pedidos, stats }) {
+    const { props } = usePage();
+    const empresaId = props.empresa?.id;
     const [currentTime, setCurrentTime] = useState(new Date());
     const [pedidosList, setPedidosList] = useState(pedidos || []);
     const [statsData, setStatsData] = useState(stats || { pendentes: 0, em_preparo: 0, prontos: 0 });
@@ -23,24 +26,24 @@ export default function Cozinha({ pedidos, stats }) {
     }, []);
 
     useEffect(() => {
-        if (window.Echo) {
-            const channel = window.Echo.channel('kds.cozinha');
-            
-            channel.listen('.pedido.atualizado', (data) => {
-                if (data.item?.setor === 'cozinha') {
-                    playNotificationSound();
-                    setNovoPedido(data);
-                    setTimeout(() => setNovoPedido(null), 3000);
-                    
-                    router.reload({ only: ['pedidos'] });
-                }
-            });
+        const channel = subscribeKds(empresaId, 'cozinha');
+        if (!channel) return;
 
-            return () => {
-                channel.stopListening('.pedido.atualizado');
-            };
-        }
-    }, []);
+        channel.listen('.pedido.atualizado', (data) => {
+            if (data.item?.setor === 'cozinha') {
+                playNotificationSound();
+                setNovoPedido(data);
+                setTimeout(() => setNovoPedido(null), 3000);
+
+                router.reload({ only: ['pedidos'] });
+            }
+        });
+
+        return () => {
+            channel.stopListening('.pedido.atualizado');
+            unsubscribeKds(empresaId, 'cozinha');
+        };
+    }, [empresaId]);
 
     useEffect(() => {
         const interval = setInterval(() => {
@@ -182,7 +185,14 @@ export default function Cozinha({ pedidos, stats }) {
                                 >
                                     <div className="bg-gray-700 px-4 py-3 flex items-center justify-between">
                                         <div className="flex items-center gap-3">
-                                            <span className="text-xl font-bold">Mesa {pedido.mesa?.numero_mesa || '-'}</span>
+                                            <div>
+                                                <span className="text-xl font-bold">Mesa {pedido.mesa?.numero_mesa || '-'}</span>
+                                                {(pedido.comanda_nome || pedido.comanda_numero > 1) && (
+                                                    <div className="text-xs text-violet-300 font-medium mt-0.5">
+                                                        {pedido.comanda_nome || `Comanda ${pedido.comanda_numero}`}
+                                                    </div>
+                                                )}
+                                            </div>
                                             <span className="px-2 py-0.5 bg-gray-600 rounded text-xs">
                                                 #{pedido.id?.slice(-4).toUpperCase()}
                                             </span>

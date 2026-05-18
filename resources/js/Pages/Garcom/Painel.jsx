@@ -1,11 +1,14 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useState, useEffect, useRef } from 'react';
 import { 
     Users, Clock, ChefHat, Wine, CheckCircle, Bell, 
     RefreshCw, UtensilsCrossed, AlertCircle, Eye, Volume2
 } from 'lucide-react';
+import { subscribeKds, unsubscribeKds } from '@/utils/realtime';
 
 export default function Painel({ mesas, pedidosProntos, stats }) {
+    const { props } = usePage();
+    const empresaId = props.empresa?.id;
     const [currentTime, setCurrentTime] = useState(new Date());
     const [mesaSelecionada, setMesaSelecionada] = useState(null);
     const [totalProntos, setTotalProntos] = useState(0);
@@ -19,23 +22,23 @@ export default function Painel({ mesas, pedidosProntos, stats }) {
     }, []);
 
     useEffect(() => {
-        if (window.Echo) {
-            const channel = window.Echo.channel('kds.cozinha');
-            
-            channel.listen('.pedido.atualizado', (data) => {
-                if (data.acao === 'pronto') {
-                    playNotificationSound();
-                    setNovoPedido(data);
-                    setTimeout(() => setNovoPedido(null), 3000);
-                    router.reload({ only: ['mesas', 'pedidosProntos'] });
-                }
-            });
+        const channel = subscribeKds(empresaId, 'cozinha');
+        if (!channel) return;
 
-            return () => {
-                channel.stopListening('.pedido.atualizado');
-            };
-        }
-    }, []);
+        channel.listen('.pedido.atualizado', (data) => {
+            if (data.acao === 'pronto') {
+                playNotificationSound();
+                setNovoPedido(data);
+                setTimeout(() => setNovoPedido(null), 3000);
+                router.reload({ only: ['mesas', 'pedidosProntos'] });
+            }
+        });
+
+        return () => {
+            channel.stopListening('.pedido.atualizado');
+            unsubscribeKds(empresaId, 'cozinha');
+        };
+    }, [empresaId]);
 
     useEffect(() => {
         const interval = setInterval(() => {

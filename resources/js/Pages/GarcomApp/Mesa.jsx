@@ -2,11 +2,13 @@ import { Head, usePage, router } from '@inertiajs/react';
 import { useState, useEffect } from 'react';
 import { 
     ArrowLeft, ShoppingCart, Plus, Minus, Trash2, 
-    Send, Check, X, AlertCircle, Volume2, ChefHat, Wine
+    Send, Check, X, AlertCircle, Volume2, ChefHat, Wine, MessageSquare
 } from 'lucide-react';
 
 export default function Mesa(props) {
-    const { mesa, pedido, categorias, garcomLogado, atendenteAtual, atendente } = props;
+    const { mesa, pedido, categorias, garcomLogado, atendenteAtual, atendente, comandasCount = 1 } = props;
+    const labelComanda = pedido?.comanda_nome || `Comanda ${pedido?.comanda_numero || 1}`;
+    const backHref = route('garcom.app.mesa', mesa.id);
     
     const [categoriaAtiva, setCategoriaAtiva] = useState('Todos');
     const [busca, setBusca] = useState('');
@@ -15,6 +17,8 @@ export default function Mesa(props) {
     const [novoItem, setNovoItem] = useState(null);
     const [itemAdicionado, setItemAdicionado] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [obsModal, setObsModal] = useState(null);
+    const [observacao, setObservacao] = useState('');
 
     useEffect(() => {
         if (categorias?.length > 0 && !categoriaAtiva) {
@@ -29,34 +33,13 @@ export default function Mesa(props) {
         }
     }, [itemAdicionado]);
 
-    const carrinho = pedido?.itens || [];
+    // Filtrar itens cancelados do carrinho
+    const carrinho = pedido?.itens?.filter(i => !i.cancelado_em) || [];
 
-    useEffect(() => {
-        if (window.Echo) {
-            const channel = window.Echo.channel('kds.cozinha');
-            channel.listen('.pedido.atualizado', (data) => {
-                if (data.item?.setor === 'cozinha' || data.item?.setor === 'bar') {
-                    playNotificationSound();
-                    setNovoItem(data);
-                    setTimeout(() => setNovoItem(null), 3000);
-                    router.reload({ only: ['pedido'] });
-                }
-            });
-
-            const channelBar = window.Echo.channel('kds.bar');
-            channelBar.listen('.pedido.atualizado', (data) => {
-                playNotificationSound();
-                setNovoItem(data);
-                setTimeout(() => setNovoItem(null), 3000);
-                router.reload({ only: ['pedido'] });
-            });
-
-            return () => {
-                channel.stopListening('.pedido.atualizado');
-                channelBar.stopListening('.pedido.atualizado');
-            };
-        }
-    }, []);
+    // O app do garçom (sem auth Laravel) não escuta o KDS em tempo real
+    // — o KDS é privado por empresa e exige autenticação. O fluxo do garçom
+    // mobile é guiado pelos polls de Inertia em outras páginas e por ações
+    // explícitas (enviar item, conferir). Isso evita vazamento entre empresas.
 
     const playNotificationSound = () => {
         try {
@@ -113,20 +96,33 @@ export default function Mesa(props) {
     };
 
     const adicionarAoCarrinho = (produto) => {
+        if (!atendenteAtual) return;
+
         const qtd = quantidades[produto.id] || 1;
-        
-        setItemAdicionado({ nome: produto.nome, quantidade: qtd });
-        
+        setObsModal({ id: produto.id, nome: produto.nome, qtd });
+        setObservacao('');
+    };
+
+    const confirmarAdicao = () => {
+        if (loading) return;
+        setLoading(true);
         router.post(route('garcom.app.adicionar', pedido.id), {
-            item_id: produto.id,
-            quantidade: qtd
+            item_id: obsModal.id,
+            quantidade: obsModal.qtd,
+            observacoes: observacao.trim() || null,
         }, {
             preserveScroll: true,
             onSuccess: () => {
-                window.location.reload();
+                setItemAdicionado({ nome: obsModal.nome, quantidade: obsModal.qtd });
+                setObsModal(null);
+                router.reload({ only: ['pedido'] });
             },
             onError: () => {
                 alert('Erro ao adicionar item');
+                setObsModal(null);
+            },
+            onFinish: () => {
+                setLoading(false);
             }
         });
     };
@@ -178,13 +174,13 @@ export default function Mesa(props) {
             {/* Header */}
             <header className="bg-gradient-to-r from-violet-600 to-purple-600 text-white px-4 py-4 sticky top-0 z-40 shadow-lg">
                 <div className="flex items-center gap-3">
-                    <a href={route('garcom.app.index')} className="p-2 hover:bg-white/20 rounded-xl transition-colors">
+                    <a href={backHref} className="p-2 hover:bg-white/20 rounded-xl transition-colors">
                         <ArrowLeft className="w-6 h-6" />
                     </a>
                     <div className="flex-1">
                         <h1 className="font-bold text-xl">Mesa {mesa.numero_mesa}</h1>
                         <p className="text-xs text-violet-200">
-                            {mesa.capacidade} lugares • {getTotalItens()} itens no pedido
+                            {labelComanda} • {getTotalItens()} itens
                         </p>
                     </div>
                     <button 
@@ -192,9 +188,11 @@ export default function Mesa(props) {
                         className="relative p-3 bg-white/20 hover:bg-white/30 rounded-xl transition-colors"
                     >
                         <ShoppingCart className="w-6 h-6" />
-                        <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs w-6 h-6 rounded-full flex items-center justify-center font-bold shadow-lg">
-                            {getTotalItens()}
-                        </span>
+                        {getTotalItens() > 0 && (
+                            <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs w-6 h-6 rounded-full flex items-center justify-center font-bold shadow-lg">
+                                {getTotalItens()}
+                            </span>
+                        )}
                     </button>
                 </div>
 
@@ -320,6 +318,91 @@ export default function Mesa(props) {
                 </div>
             </main>
 
+            {/* Modal Observações */}
+            {obsModal && (
+                <div className="fixed inset-0 z-[60] flex items-end justify-center">
+                    <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setObsModal(null)} />
+                    <div className="relative bg-white w-full max-w-lg rounded-t-3xl p-6 shadow-2xl">
+                        <div className="flex items-center justify-between mb-4">
+                            <div>
+                                <h2 className="text-xl font-bold text-slate-800">{obsModal.nome}</h2>
+                                <p className="text-sm text-slate-500">Quantidade: {obsModal.qtd}</p>
+                            </div>
+                            <button onClick={() => setObsModal(null)} className="p-2 hover:bg-slate-100 rounded-xl">
+                                <X className="w-5 h-5 text-slate-500" />
+                            </button>
+                        </div>
+
+                        <div className="mb-4">
+                            <label className="block text-sm font-semibold text-slate-700 mb-2">
+                                Observações (opcional)
+                            </label>
+                            <textarea
+                                value={observacao}
+                                onChange={(e) => setObservacao(e.target.value)}
+                                placeholder="ex: sem cebola, bem passado, ponto da carne..."
+                                className="w-full px-4 py-3 bg-slate-100 rounded-xl text-base focus:ring-2 focus:ring-violet-500 focus:outline-none resize-none"
+                                rows={3}
+                                maxLength={255}
+                                autoFocus
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                        e.preventDefault();
+                                        confirmarAdicao();
+                                    }
+                                }}
+                            />
+                        </div>
+
+                        <div className="mb-4">
+                            <p className="text-xs font-semibold text-slate-600 mb-2">Modificações rápidas:</p>
+                            <div className="flex flex-wrap gap-2">
+                                {['Sem cebola', 'Sem alho', 'Bem passado', 'Mal passado', 'Sem sal', 'Extra bacon', 'Sem queijo', 'Sem gelo'].map((mod) => (
+                                    <button
+                                        key={mod}
+                                        onClick={() => {
+                                            setObservacao(prev => prev ? `${prev}, ${mod}` : mod);
+                                        }}
+                                        className="px-3 py-1.5 bg-slate-100 hover:bg-violet-100 text-slate-700 hover:text-violet-700 rounded-full text-xs font-medium transition-colors"
+                                    >
+                                        {mod}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="flex gap-3">
+                            <button
+                                onClick={() => {
+                                    setObservacao('');
+                                    confirmarAdicao();
+                                }}
+                                className="flex-1 py-3 bg-slate-100 text-slate-700 rounded-xl font-semibold"
+                            >
+                                Sem observações
+                            </button>
+                            <button
+                                onClick={confirmarAdicao}
+                                disabled={!obsModal || loading}
+                                className={`flex-1 py-3 bg-gradient-to-r from-violet-600 to-purple-600 text-white rounded-xl font-bold shadow-lg flex items-center justify-center gap-2 ${loading ? 'opacity-70 cursor-not-allowed' : ''}`}
+                            >
+                                {loading ? (
+                                    <>
+                                        <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                        Enviando...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Send className="w-5 h-5" />
+                                        Enviar
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Carrinho Slide-up */}
             {mostrarCarrinho && (
                 <div className="fixed inset-0 z-50">
@@ -332,7 +415,7 @@ export default function Mesa(props) {
                                 </div>
                                 <div>
                                     <h2 className="font-bold text-lg">Pedido da Mesa {mesa.numero_mesa}</h2>
-                                    <p className="text-xs text-gray-500">{totalItens} itens</p>
+                                    <p className="text-xs text-gray-500">{getTotalItens()} itens</p>
                                 </div>
                             </div>
                             <button onClick={() => setMostrarCarrinho(false)} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">

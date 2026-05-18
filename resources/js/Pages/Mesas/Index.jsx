@@ -1,9 +1,12 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useState, useEffect } from 'react';
-import { Plus, Armchair, Users, UtensilsCrossed, ArrowRightLeft, X, CalendarCheck, GitMerge } from 'lucide-react';
+import { Plus, Armchair, Users, UtensilsCrossed, ArrowRightLeft, X, CalendarCheck, GitMerge, QrCode } from 'lucide-react';
+import { subscribeKds, unsubscribeKds } from '@/utils/realtime';
 
-export default function MesasIndex({ auth, mesas }) {
+export default function MesasIndex({ auth, mesas, errors }) {
+    const { props } = usePage();
+    const empresaId = props.empresa?.id;
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [selectedMesa, setSelectedMesa] = useState(null);
     const [formData, setFormData] = useState({
@@ -24,16 +27,18 @@ export default function MesasIndex({ auth, mesas }) {
     }, []);
 
     useEffect(() => {
-        if (window.Echo) {
-            const channel = window.Echo.channel('kds.cozinha');
-            channel.listen('.pedido.atualizado', () => {
-                router.reload({ only: ['mesas'] });
-            });
-            return () => {
-                channel.stopListening('.pedido.atualizado');
-            };
-        }
-    }, []);
+        const channel = subscribeKds(empresaId, 'cozinha');
+        if (!channel) return;
+
+        channel.listen('.pedido.atualizado', () => {
+            router.reload({ only: ['mesas'] });
+        });
+
+        return () => {
+            channel.stopListening('.pedido.atualizado');
+            unsubscribeKds(empresaId, 'cozinha');
+        };
+    }, [empresaId]);
 
     const filteredMesas = mesas?.filter(mesa => {
         if (filterStatus === 'todas') return true;
@@ -211,81 +216,130 @@ export default function MesasIndex({ auth, mesas }) {
             )}
 
             {filteredMesas && filteredMesas.length > 0 ? (
-                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
-                    {filteredMesas.map((mesa) => (
-                        <div
-                            key={mesa.id}
-                            className={`relative flex flex-col items-center justify-center p-6 rounded-2xl shadow-sm border-2 transition-all ${mesa.status === 'ocupada'
-                                    ? 'bg-red-50 border-red-200 text-red-700'
-                                    : mesa.status === 'reservada'
-                                        ? 'bg-yellow-50 border-yellow-200 text-yellow-700'
-                                        : 'bg-white border-gray-100 text-gray-700'
-                                }`}
-                        >
-                            <button
-                                onClick={() => handleMesaClick(mesa)}
-                                className="w-full h-full flex flex-col items-center justify-center"
-                            >
-                                <Armchair className={`w-12 h-12 mb-3 ${mesa.status === 'ocupada' ? 'text-red-400' : 'text-gray-400'}`} />
-                                <span className="font-bold text-xl">Mesa {mesa.numero_mesa}</span>
-                                <div className="flex items-center gap-1 mt-2 text-sm opacity-80">
-                                    <Users className="w-4 h-4" /> {mesa.capacidade} lugares
-                                </div>
-                                <div className="uppercase text-[10px] font-bold tracking-wider mt-3 px-2 py-1 rounded bg-white/50">
-                                    {mesa.status}
-                                </div>
-                            </button>
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2">
+                    {filteredMesas.map((mesa) => {
+                        const comandasAbertas = mesa.pedidos?.filter(p => ['pendente', 'em_preparo'].includes(p.status)) || [];
+                        const totalMesa = comandasAbertas.reduce((sum, p) => sum + parseFloat(p.total || 0), 0);
+                        const numComandas = comandasAbertas.length;
 
-                            {mesa.status === 'ocupada' && (
-                                <>
-                                    <button
-                                        onClick={(e) => { e.stopPropagation(); openTransferModal(mesa); }}
-                                        className="absolute top-2 right-2 p-2 bg-white/80 hover:bg-white rounded-full shadow-sm transition-colors"
-                                        title="Transferir Mesa"
-                                    >
-                                        <ArrowRightLeft className="w-4 h-4 text-gray-600" />
-                                    </button>
-                                    {!mesa.mesa_agrupada_id && !mesa.é_principal && (
-                                        <button
-                                            onClick={(e) => { e.stopPropagation(); setAgruparModal({ open: true, mesa }); }}
-                                            className="absolute top-2 left-2 p-2 bg-orange-100 hover:bg-orange-200 rounded-full shadow-sm transition-colors"
-                                            title="Agrupar Mesa"
-                                        >
-                                            <GitMerge className="w-4 h-4 text-orange-600" />
-                                        </button>
-                                    )}
-                                    {mesa.mesa_agrupada_id && (
-                                        <button
-                                            onClick={(e) => { 
-                                                e.stopPropagation(); 
-                                                if (confirm(`Desagrupar Mesa ${mesa.numero_mesa}?`)) {
-                                                    const form = document.createElement('form');
-                                                    form.method = 'POST';
-                                                    form.action = route('mesas.desagrupar', mesa.id);
-                                                    const token = document.createElement('input');
-                                                    token.type = 'hidden';
-                                                    token.name = '_token';
-                                                    token.value = document.querySelector('meta[name="csrf-token"]').content;
-                                                    form.appendChild(token);
-                                                    document.body.appendChild(form);
-                                                    form.submit();
-                                                }
-                                            }}
-                                            className="absolute top-2 left-2 p-2 bg-orange-100 hover:bg-orange-200 rounded-full shadow-sm transition-colors"
-                                            title="Desagrupar Mesa"
-                                        >
-                                            <GitMerge className="w-4 h-4 text-orange-600" />
-                                        </button>
-                                    )}
-                                    {mesa.é_principal && (
-                                        <span className="absolute top-2 left-2 px-2 py-1 bg-orange-500 text-white text-xs rounded-full font-bold">
-                                            CHEFE
+                        return (
+                            <div
+                                key={mesa.id}
+                                className={`group relative flex flex-col items-center justify-center p-3 rounded-xl shadow-sm border-2 transition-all cursor-pointer hover:shadow-md hover:scale-[1.03] ${
+                                    mesa.status === 'ocupada'
+                                        ? 'bg-rose-50 border-rose-300 text-rose-800'
+                                        : mesa.status === 'reservada'
+                                            ? 'bg-amber-50 border-amber-300 text-amber-800'
+                                            : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                }`}
+                            >
+                                <button
+                                    onClick={() => handleMesaClick(mesa)}
+                                    className="w-full flex flex-col items-center justify-center gap-0.5"
+                                >
+                                    <Armchair className={`w-5 h-5 ${
+                                        mesa.status === 'ocupada' ? 'text-rose-400'
+                                            : mesa.status === 'reservada' ? 'text-amber-400'
+                                            : 'text-emerald-400'
+                                    }`} />
+                                    <span className="font-black text-2xl leading-tight">{mesa.numero_mesa}</span>
+
+                                    {mesa.status === 'ocupada' && numComandas > 0 ? (
+                                        <div className="flex flex-col items-center gap-0">
+                                            <span className="text-[10px] font-bold text-rose-600">
+                                                R$ {totalMesa.toFixed(2).replace('.', ',')}
+                                            </span>
+                                            <span className="text-[9px] text-rose-500">
+                                                {numComandas} cmd
+                                            </span>
+                                        </div>
+                                    ) : (
+                                        <span className={`uppercase text-[9px] font-bold tracking-wider ${
+                                            mesa.status === 'ocupada' ? 'text-rose-500'
+                                                : mesa.status === 'reservada' ? 'text-amber-500'
+                                                : 'text-emerald-500'
+                                        }`}>
+                                            {mesa.status}
                                         </span>
                                     )}
-                                </>
-                            )}
-                        </div>
-                    ))}
+                                </button>
+
+                                {/* Ações no hover */}
+                                {mesa.codigo_qr ? (
+                                    <a
+                                        href={route('mesas.qr.imprimir', mesa.id)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="absolute top-1 right-1 p-1 bg-white/80 hover:bg-white rounded-full shadow-sm transition-all opacity-0 group-hover:opacity-100"
+                                        title="Imprimir QR Code"
+                                    >
+                                        <QrCode className="w-3 h-3 text-gray-600" />
+                                    </a>
+                                ) : (
+                                    <button
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            router.post(route('mesas.qr.gerar', mesa.id));
+                                        }}
+                                        className="absolute top-1 right-1 p-1 bg-cobalt-100 hover:bg-cobalt-200 rounded-full shadow-sm transition-all opacity-0 group-hover:opacity-100"
+                                        title="Gerar QR Code"
+                                    >
+                                        <QrCode className="w-3 h-3 text-cobalt-600" />
+                                    </button>
+                                )}
+
+                                {mesa.status === 'ocupada' && (
+                                    <>
+                                        <button
+                                            onClick={(e) => { e.stopPropagation(); openTransferModal(mesa); }}
+                                            className="absolute top-1 left-1 p-1 bg-white/80 hover:bg-white rounded-full shadow-sm transition-all opacity-0 group-hover:opacity-100"
+                                            title="Transferir Mesa"
+                                        >
+                                            <ArrowRightLeft className="w-3 h-3 text-gray-600" />
+                                        </button>
+                                        {!mesa.mesa_agrupada_id && !mesa.é_principal && (
+                                            <button
+                                                onClick={(e) => { e.stopPropagation(); setAgruparModal({ open: true, mesa }); }}
+                                                className="absolute bottom-1 left-1 p-1 bg-orange-100 hover:bg-orange-200 rounded-full shadow-sm transition-all opacity-0 group-hover:opacity-100"
+                                                title="Agrupar Mesa"
+                                            >
+                                                <GitMerge className="w-3 h-3 text-orange-600" />
+                                            </button>
+                                        )}
+                                        {mesa.mesa_agrupada_id && (
+                                            <button
+                                                onClick={(e) => { 
+                                                    e.stopPropagation(); 
+                                                    if (confirm(`Desagrupar Mesa ${mesa.numero_mesa}?`)) {
+                                                        const form = document.createElement('form');
+                                                        form.method = 'POST';
+                                                        form.action = route('mesas.desagrupar', mesa.id);
+                                                        const token = document.createElement('input');
+                                                        token.type = 'hidden';
+                                                        token.name = '_token';
+                                                        token.value = document.querySelector('meta[name="csrf-token"]').content;
+                                                        form.appendChild(token);
+                                                        document.body.appendChild(form);
+                                                        form.submit();
+                                                    }
+                                                }}
+                                                className="absolute bottom-1 left-1 p-1 bg-orange-100 hover:bg-orange-200 rounded-full shadow-sm transition-all opacity-0 group-hover:opacity-100"
+                                                title="Desagrupar Mesa"
+                                            >
+                                                <GitMerge className="w-3 h-3 text-orange-600" />
+                                            </button>
+                                        )}
+                                        {mesa.é_principal && (
+                                            <span className="absolute bottom-1 right-1 px-1 py-0.5 bg-orange-500 text-white text-[8px] rounded-full font-bold opacity-0 group-hover:opacity-100 transition-all">
+                                                CHEFE
+                                            </span>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        );
+                    })}
                 </div>
             ) : (
                 <div className="flex flex-col items-center justify-center min-h-[400px] bg-white rounded-xl shadow-sm border border-gray-100 p-8 text-center">
@@ -325,6 +379,7 @@ export default function MesasIndex({ auth, mesas }) {
                                         required
                                         className="w-full border border-gray-300 rounded-lg shadow-sm focus:border-cobalt-500 focus:ring-cobalt-500 px-3 py-2"
                                     />
+                                    {errors?.numero_mesa && <p className="text-red-500 text-xs mt-1">{errors.numero_mesa}</p>}
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">Capacidade (Lugares)</label>
@@ -338,6 +393,7 @@ export default function MesasIndex({ auth, mesas }) {
                                         required
                                         className="w-full border border-gray-300 rounded-lg shadow-sm focus:border-cobalt-500 focus:ring-cobalt-500 px-3 py-2"
                                     />
+                                    {errors?.capacidade && <p className="text-red-500 text-xs mt-1">{errors.capacidade}</p>}
                                 </div>
                             </div>
                             <div className="px-6 py-4 bg-gray-50 flex justify-end gap-3 rounded-b-xl border-t border-gray-100">
