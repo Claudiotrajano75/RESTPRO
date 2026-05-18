@@ -22,19 +22,38 @@ use App\Http\Controllers\PedidoController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RelatoriosController;
 use App\Http\Controllers\ReservaController;
+use App\Http\Controllers\CardapioQRController;
 use App\Http\Controllers\SetorController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::get('/', function () {
-    return Inertia::render('Welcome', [
-        'canLogin' => Route::has('login'),
-        'canRegister' => Route::has('register'),
-        'laravelVersion' => Application::VERSION,
-        'phpVersion' => PHP_VERSION,
-    ]);
+    if (!auth()->check()) {
+        return Inertia::render('Welcome', [
+            'canLogin' => Route::has('login'),
+            'canRegister' => Route::has('register'),
+            'laravelVersion' => Application::VERSION,
+            'phpVersion' => PHP_VERSION,
+        ]);
+    }
+    
+    // Usuário logado - redirecionar conforme role
+    $user = auth()->user();
+    
+    if ($user->role === 'super_admin') {
+        return redirect()->route('superadmin.dashboard');
+    }
+    
+    // Demais usuários vão para o dashboard da empresa
+    return redirect()->route('dashboard');
 });
+
+// Cardápio Digital por QR Code (PÚBLICO - não precisa de login)
+Route::get('/cardapio/{codigo}', [CardapioQRController::class, 'cardapio'])->name('cardapio.qr');
+Route::post('/cardapio/{codigo}/adicionar', [CardapioQRController::class, 'adicionarItem'])->name('cardapio.adicionar');
+Route::get('/cardapio/{codigo}/status', [CardapioQRController::class, 'statusPedido'])->name('cardapio.status');
+Route::post('/cardapio/{codigo}/conta', [CardapioQRController::class, 'solicitarConta'])->name('cardapio.conta');
 
 // App Garçom (Mobile) - Rotas Públicas
 Route::get('/app/garcom/login', [GarcomLoginController::class, 'showLogin'])->name('garcom.login');
@@ -46,8 +65,16 @@ Route::post('/app/garcom/{pedido}/adicionar', [GarcomAppController::class, 'adic
 Route::delete('/app/garcom/item/{item}', [GarcomAppController::class, 'removerItem'])->name('garcom.app.remover');
 Route::post('/app/garcom/{pedido}/fechar', [GarcomAppController::class, 'fecharPedido'])->name('garcom.app.fechar');
 Route::post('/app/garcom/mesa/{mesa}/encerrar', [GarcomLoginController::class, 'encerrarAtendimento'])->name('garcom.app.encerrar');
+Route::post('/app/garcom/mesa/{mesa}/nova-comanda', [GarcomAppController::class, 'novaComanda'])->name('garcom.app.nova-comanda');
+Route::post('/app/garcom/mesa/{mesa}/abrir', [GarcomAppController::class, 'abrirMesa'])->name('garcom.app.abrir-mesa');
+Route::get('/app/garcom/pedido/{pedido}', [GarcomLoginController::class, 'atenderPedido'])->name('garcom.app.pedido');
+Route::post('/app/garcom/pedido/{pedido}/imprimir', function (\App\Models\Pedido $pedido) {
+    $impressao = app(\App\Services\ImpressaoService::class);
+    $resultado = $impressao->imprimirComandaPorSetor($pedido);
+    return response()->json($resultado);
+})->name('garcom.app.imprimir');
 
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware(['auth', 'verified', 'tenant.active'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/mesas', [MesaController::class, 'index'])->name('mesas.index');
     Route::post('/mesas', [MesaController::class, 'store'])->name('mesas.store');
@@ -56,6 +83,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/mesas/{mesa}/confirmar-chegada', [MesaController::class, 'confirmarChegada'])->name('mesas.confirmar-chegada');
     Route::post('/mesas/{mesa}/transferir', [MesaController::class, 'transferir'])->name('mesas.transferir');
     Route::post('/mesas/{mesa}/agrupar', [MesaController::class, 'agrupar'])->name('mesas.agrupar');
+    Route::post('/mesas/{mesa}/qr/gerar', [CardapioQRController::class, 'gerarQR'])->name('mesas.qr.gerar');
+    Route::post('/mesas/{mesa}/qr/toggle', [CardapioQRController::class, 'toggleQR'])->name('mesas.qr.toggle');
+    Route::get('/mesas/{mesa}/qr/imprimir', [CardapioQRController::class, 'imprimirQR'])->name('mesas.qr.imprimir');
+    Route::get('/mesas/qrcodes/gerenciar', [CardapioQRController::class, 'gerenciar'])->name('mesas.qrcode.gerenciar');
+    Route::get('/mesas/qrcodes/imprimir-lote', [CardapioQRController::class, 'imprimirLote'])->name('mesas.qrcode.imprimir-lote');
     Route::post('/mesas/{mesa}/desagrupar', [MesaController::class, 'desagrupar'])->name('mesas.desagrupar');
     Route::post('/pedidos/{pedido}/mover-itens', [MesaController::class, 'moverItens'])->name('pedidos.mover-itens');
 
@@ -68,6 +100,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/pdv/item/{item}/cancelar', [PDVController::class, 'cancelarItem'])->name('pdv.cancelar-item');
     Route::post('/pdv/{pedido}/fechar', [PDVController::class, 'fecharConta'])->name('pdv.fechar');
     Route::post('/pdv/{mesa}/cancelar', [PDVController::class, 'cancelarPedido'])->name('pdv.cancelar');
+    Route::post('/pdv/{mesa}/sair', [PDVController::class, 'sair'])->name('pdv.sair');
 
     // Balcão / Venda Rápida
     Route::get('/balcao', [BalcaoController::class, 'index'])->name('balcao.index');
@@ -136,18 +169,32 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/configuracoes', [ConfigSystemController::class, 'index'])->name('configuracoes.index');
     Route::post('/configuracoes', [ConfigSystemController::class, 'atualizar'])->name('configuracoes.atualizar');
     Route::post('/configuracoes/logo', [ConfigSystemController::class, 'uploadLogo'])->name('configuracoes.logo');
+    Route::post('/configuracoes/certificado', [ConfigSystemController::class, 'uploadCertificado'])->name('configuracoes.certificado');
     Route::post('/configuracoes/caixa/abrir', [ConfigSystemController::class, 'abrirCaixa'])->name('configuracoes.caixa.abrir');
     Route::post('/configuracoes/caixa/fechar', [ConfigSystemController::class, 'fecharCaixa'])->name('configuracoes.caixa.fechar');
     Route::post('/configuracoes/caixa/fechar-e-abrir', [ConfigSystemController::class, 'fecharEAbrirNovo'])->name('configuracoes.caixa.fecharEAbrir');
     Route::post('/configuracoes/caixa/movimentar', [ConfigSystemController::class, 'movimentarCaixa'])->name('configuracoes.caixa.movimentar');
     Route::post('/configuracoes/backup', [ConfigSystemController::class, 'gerarBackup'])->name('configuracoes.backup');
-    Route::post('/configuracoes/usuarios', [ConfigSystemController::class, 'exportarUsuarios'])->name('configuracoes.usuarios.criar');
+    Route::post('/configuracoes/usuarios', [ConfigSystemController::class, 'criarUsuario'])->name('configuracoes.usuarios.criar');
     Route::put('/configuracoes/usuarios/{usuario}', [ConfigSystemController::class, 'atualizarUsuario'])->name('configuracoes.usuarios.atualizar');
     Route::delete('/configuracoes/usuarios/{usuario}', [ConfigSystemController::class, 'excluirUsuario'])->name('configuracoes.usuarios.excluir');
 
     // Impressão
     Route::get('/impressao', [ImpressaoController::class, 'index'])->name('impressao.index');
     Route::post('/impressao/comanda', [ImpressaoController::class, 'imprimirComanda'])->name('impressao.comanda');
+    Route::post('/impressao/conta', [ImpressaoController::class, 'imprimirConta'])->name('impressao.conta');
+    // CRUD de impressoras
+    Route::post('/impressao/impressoras', [ImpressaoController::class, 'storeImpressora'])->name('impressao.impressoras.store');
+    Route::put('/impressao/impressoras/{impressora}', [ImpressaoController::class, 'updateImpressora'])->name('impressao.impressoras.update');
+    Route::delete('/impressao/impressoras/{impressora}', [ImpressaoController::class, 'destroyImpressora'])->name('impressao.impressoras.destroy');
+    Route::post('/impressao/impressoras/{impressora}/testar', [ImpressaoController::class, 'testarImpressoraById'])->name('impressao.impressoras.testar');
+    // Associar impressora a setor
+    Route::post('/impressao/setor/{setor}/associar', [ImpressaoController::class, 'associarSetorImpressora'])->name('impressao.setor.associar');
+    // Rotas legadas
+    Route::post('/impressao/pdv/salvar', [ImpressaoController::class, 'salvarImpressoraPdv'])->name('impressao.pdv.salvar');
+    Route::post('/impressao/pdv/testar', [ImpressaoController::class, 'testarImpressoraPdv'])->name('impressao.pdv.testar');
+    Route::post('/impressao/setor/{setor}/salvar', [ImpressaoController::class, 'salvarImpressoraSetor'])->name('impressao.setor.salvar');
+    Route::post('/impressao/setor/{setor}/testar', [ImpressaoController::class, 'testarImpressoraSetor'])->name('impressao.setor.testar');
     Route::post('/impressao/testar', [ImpressaoController::class, 'testarImpressora'])->name('impressao.testar');
 
     // Reservas
@@ -188,6 +235,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
 });
 
+// Webhooks (públicos - gateways de pagamento)
+Route::post('/webhook/{gateway}', [\App\Http\Controllers\WebhookController::class, 'handle'])->name('webhook.handle');
+
 Route::middleware('auth')->group(function () {
     // API Dashboard em tempo real
     Route::get('/api/dashboard/vendas-hoje', [DashboardController::class, 'vendasHoje']);
@@ -195,6 +245,29 @@ Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+
+    // Assinatura (Tenant)
+    Route::get('/assinatura', [\App\Http\Controllers\Tenant\AssinaturaController::class, 'index'])->name('assinatura.index');
+    Route::get('/assinatura/checkout/{plano:slug}', [\App\Http\Controllers\Tenant\AssinaturaController::class, 'checkout'])->name('assinatura.checkout');
+    Route::post('/assinatura/confirmar', [\App\Http\Controllers\Tenant\AssinaturaController::class, 'confirmarPagamento'])->name('assinatura.confirmar');
 });
 
 require __DIR__.'/auth.php';
+
+// SuperAdmin (apenas role = super_admin)
+Route::middleware(['auth', 'verified', 'super.admin'])->prefix('super-admin')->group(function () {
+    Route::get('/dashboard', [\App\Http\Controllers\SuperAdmin\DashboardController::class, 'index'])->name('superadmin.dashboard');
+
+    // Empresas
+    Route::get('/empresas', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'index'])->name('superadmin.empresas.index');
+    Route::post('/empresas', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'store'])->name('superadmin.empresas.store');
+    Route::patch('/empresas/{empresa}', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'update'])->name('superadmin.empresas.update');
+    Route::delete('/empresas/{empresa}', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'destroy'])->name('superadmin.empresas.destroy');
+    Route::post('/empresas/{empresa}/toggle-status', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'toggleStatus'])->name('superadmin.empresas.toggle-status');
+
+    // Planos
+    Route::get('/planos', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'index'])->name('superadmin.planos.index');
+    Route::post('/planos', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'store'])->name('superadmin.planos.store');
+    Route::patch('/planos/{plano}', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'update'])->name('superadmin.planos.update');
+    Route::delete('/planos/{plano}', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'destroy'])->name('superadmin.planos.destroy');
+});
