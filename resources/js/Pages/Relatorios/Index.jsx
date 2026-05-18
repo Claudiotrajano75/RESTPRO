@@ -190,7 +190,7 @@ export default function Relatorios({ relatorio }) {
                                     </div>
                                     <div className="text-right">
                                         <p className="font-bold text-emerald-600">R$ {garcom.comissao.toFixed(2).replace('.', ',')}</p>
-                                        <p className="text-sm text-gray-500">5% comissão</p>
+                                        <p className="text-sm text-gray-500">{relatorio.comissao_percentual ?? 10}% comissão</p>
                                     </div>
                                 </div>
                             ))}

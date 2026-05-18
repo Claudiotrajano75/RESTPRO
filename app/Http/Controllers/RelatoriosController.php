@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\ConfigHelper;
 use App\Models\Pagamento;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
@@ -26,11 +27,12 @@ class RelatoriosController extends Controller
         $pedidos = Pedido::where('created_at', '>=', $dataInicio)
             ->whereIn('status', ['pago', 'finalizado']);
 
-        // Subtotal = total - taxa_servico + desconto
+        // Subtotal (Faturamento Líquido) = total - taxa_servico + desconto
         $pedidosList = $pedidos->get();
         $faturamentoTotal = $pedidosList->sum(function ($p) {
             return (float) $p->total - (float) ($p->taxa_servico ?? 0) + (float) ($p->desconto ?? 0);
         });
+        
         $taxaServico = $pedidosList->sum('taxa_servico');
         $descontosTotal = $pedidosList->sum('desconto');
         $quantidadePedidos = $pedidosList->count();
@@ -41,7 +43,8 @@ class RelatoriosController extends Controller
             ->select(
                 DB::raw("DATE_FORMAT(created_at, '%Y-%m-%d') as data"),
                 DB::raw("DATE_FORMAT(created_at, '%d/%m') as dia"),
-                DB::raw('SUM(total) as valor')
+                // Gráfico agora segue a mesma lógica do card: Valor Líquido
+                DB::raw('SUM(total - COALESCE(taxa_servico, 0) + COALESCE(desconto, 0)) as valor')
             )
             ->groupBy(DB::raw("DATE_FORMAT(created_at, '%Y-%m-%d')"), DB::raw("DATE_FORMAT(created_at, '%d/%m')"))
             ->orderBy('data')
@@ -117,31 +120,27 @@ class RelatoriosController extends Controller
             ]);
         }
 
-        $comissaoGarcons = User::where('codigo_garcom', '!=', null)
-            ->where('is_garcom', true)
-            ->with(['atendimentos' => function ($q) use ($dataInicio) {
-                $q->where('encerrado_em', '>=', $dataInicio);
-            }])
+        $comissaoFracao = ConfigHelper::comissaoGarcomFracao();
+
+        $comissaoGarcons = User::where('is_garcom', true)
             ->get()
-            ->map(function ($user) {
-                $pedidosData = $user->atendimentos
-                    ->map(function ($atendimento) {
-                        $pedido = $atendimento->pedido;
-                        if ($pedido && in_array($pedido->status, ['pago', 'finalizado'])) {
-                            return $pedido;
-                        }
+            ->map(function ($user) use ($dataInicio, $comissaoFracao) {
+                $pedidosData = Pedido::where('garcom_id', $user->id)
+                    ->where('created_at', '>=', $dataInicio)
+                    ->whereIn('status', ['pago', 'finalizado'])
+                    ->get();
 
-                        return null;
-                    })
-                    ->filter();
-
-                $totalVendas = $pedidosData->sum('total');
+                // Faturamento líquido para base de comissão
+                $totalVendasLiquido = $pedidosData->sum(function($p) {
+                    return (float) $p->total - (float) ($p->taxa_servico ?? 0) + (float) ($p->desconto ?? 0);
+                });
+                
                 $quantidadePedidos = $pedidosData->count();
 
                 return [
                     'nome' => $user->name,
                     'pedidos' => $quantidadePedidos,
-                    'comissao' => $totalVendas * 0.05,
+                    'comissao' => $totalVendasLiquido * $comissaoFracao,
                 ];
             })
             ->sortByDesc('comissao')
@@ -156,7 +155,8 @@ class RelatoriosController extends Controller
             ]);
         }
 
-        $lucroEstimado = $taxaServico + $comissaoGarcons->sum('comissao');
+        // Lucro Estimado = Faturamento Líquido (Subtotal de produtos)
+        $lucroEstimado = $faturamentoTotal;
 
         return Inertia::render('Relatorios/Index', [
             'relatorio' => [
@@ -170,6 +170,7 @@ class RelatoriosController extends Controller
                 'produtos_mais_vendidos' => $produtosMaisVendidos,
                 'comissao_garcons' => $comissaoGarcons,
                 'lucro_estimado' => (float) $lucroEstimado,
+                'comissao_percentual' => ConfigHelper::comissaoGarcomPercentual(),
             ],
             'periodo_selecionado' => $periodo,
         ]);
@@ -177,7 +178,7 @@ class RelatoriosController extends Controller
 
     public function vendas(Request $request)
     {
-        $dataInicio = $request->get('data_inicio', now()->startOfMonth()->format('Y-m-d'));
+        $dataInicio = $request->get('data_inicio', now()->format('Y-m-d'));
         $dataFim = $request->get('data_fim', now()->format('Y-m-d'));
         $perPage = $request->get('per_page', 15);
 
@@ -188,7 +189,8 @@ class RelatoriosController extends Controller
             ->whereIn('status', ['pago', 'finalizado'])
             ->with(['mesa', 'garcom'])
             ->orderBy('created_at', 'desc')
-            ->paginate($perPage);
+            ->paginate($perPage)
+            ->withQueryString();
 
         // Calcular subtotal (sem taxa) e discounts
         $pedidosList = collect($pedidos->items());
@@ -235,7 +237,8 @@ class RelatoriosController extends Controller
             ->with('item')
             ->groupBy('item_id')
             ->orderByDesc('quantidade_total')
-            ->paginate(15);
+            ->paginate(15)
+            ->withQueryString();
 
         return Inertia::render('Relatorios/Produtos', [
             'itens' => $itens,
@@ -250,6 +253,7 @@ class RelatoriosController extends Controller
     {
         $dataInicio = $request->get('data_inicio', now()->startOfMonth()->format('Y-m-d'));
         $dataFim = $request->get('data_fim', now()->format('Y-m-d'));
+        $comissaoFracao = ConfigHelper::comissaoGarcomFracao();
 
         $garcons = User::where('is_garcom', true)
             ->withCount(['atendimentos' => function ($query) use ($dataInicio, $dataFim) {
@@ -259,7 +263,7 @@ class RelatoriosController extends Controller
                 ])->whereNotNull('encerrado_em');
             }])
             ->get()
-            ->map(function ($garcom) use ($dataInicio, $dataFim) {
+            ->map(function ($garcom) use ($dataInicio, $dataFim, $comissaoFracao) {
                 $vendas = Pedido::where('garcom_id', $garcom->id)
                     ->whereBetween('created_at', [
                         Carbon::parse($dataInicio)->startOfDay(),
@@ -283,7 +287,7 @@ class RelatoriosController extends Controller
                     'nome' => $garcom->name,
                     'pedidos' => $vendas->count(),
                     'faturamento' => $subtotalGeral,
-                    'comissao' => $subtotalGeral * 0.10,
+                    'comissao' => $subtotalGeral * $comissaoFracao,
                     'vendas' => $vendas->map(function ($v) {
                         return [
                             'id' => $v->id,
@@ -311,6 +315,7 @@ class RelatoriosController extends Controller
                 'pedidos' => $garcons->sum('pedidos'),
                 'comissao' => $garcons->sum('comissao'),
             ],
+            'comissao_percentual' => ConfigHelper::comissaoGarcomPercentual(),
         ]);
     }
 
@@ -499,10 +504,12 @@ public function garconsPdf(Request $request)
     {
         $dataInicio = $request->get('data_inicio', now()->startOfMonth()->format('Y-m-d'));
         $dataFim = $request->get('data_fim', now()->format('Y-m-d'));
+        $comissaoFracao = ConfigHelper::comissaoGarcomFracao();
+        $comissaoPercentual = ConfigHelper::comissaoGarcomPercentual();
 
         $garcons = User::where('is_garcom', true)
             ->get()
-            ->map(function ($garcom) use ($dataInicio, $dataFim) {
+            ->map(function ($garcom) use ($dataInicio, $dataFim, $comissaoFracao) {
                 $vendas = Pedido::where('garcom_id', $garcom->id)
                     ->whereBetween('created_at', [
                         Carbon::parse($dataInicio)->startOfDay(),
@@ -520,7 +527,7 @@ public function garconsPdf(Request $request)
                     'nome' => $garcom->name,
                     'pedidos' => $vendas->count(),
                     'faturamento' => $subtotal,
-                    'comissao' => $subtotal * 0.10,
+                    'comissao' => $subtotal * $comissaoFracao,
                 ];
             })
             ->sortByDesc('faturamento')
@@ -553,7 +560,7 @@ public function garconsPdf(Request $request)
                 <th>Garçom</th>
                 <th class="text-right">Pedidos</th>
                 <th class="text-right">Faturamento</th>
-                <th class="text-right">Comissão (10%)</th>
+                <th class="text-right">Comissão ('.number_format($comissaoPercentual, 0).'%)</th>
             </tr>
         </thead>
         <tbody>';
@@ -593,7 +600,8 @@ public function garconsPdf(Request $request)
             ])
             ->with(['mesa', 'garcom', 'itens.item'])
             ->orderBy('created_at', 'desc')
-            ->paginate(20, ['*'], 'pedidos_page');
+            ->paginate(20, ['*'], 'pedidos_page')
+            ->withQueryString();
 
         $itensCancelados = PedidoItem::whereNotNull('cancelado_em')
             ->whereBetween('cancelado_em', [
@@ -602,7 +610,8 @@ public function garconsPdf(Request $request)
             ])
             ->with(['pedido.mesa', 'pedido.garcom', 'item', 'cancelador'])
             ->orderBy('cancelado_em', 'desc')
-            ->paginate(20, ['*'], 'itens_page');
+            ->paginate(20, ['*'], 'itens_page')
+            ->withQueryString();
 
         $totalPedidosCancelados = Pedido::where('status', 'cancelado')
             ->whereBetween('created_at', [

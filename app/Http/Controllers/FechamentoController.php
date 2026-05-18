@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\ConfigHelper;
 use App\Models\Atendimento;
 use App\Models\Auditoria;
 use App\Models\Caixa;
@@ -23,16 +24,14 @@ class FechamentoController extends Controller
 
     public function show(Pedido $pedido)
     {
-        $pedido->load(['itens' => function ($query) {
-            $query->with('item');
-        }, 'mesa']);
+        $pedido->load(['itens.item', 'mesa', 'garcom']);
 
         $atendimento = Atendimento::where('mesa_id', $pedido->mesa_id)
             ->whereNull('encerrado_em')
             ->with('garcom')
             ->first();
 
-        $taxaServico = $pedido->total * 0.10;
+        $taxaServico = $pedido->total * ConfigHelper::taxaServicoFracao();
         $totalComTaxa = $pedido->total + $taxaServico;
 
         $verificacaoEstoque = $this->estoqueService->verificarEstoque($pedido);
@@ -59,12 +58,14 @@ class FechamentoController extends Controller
 
         $request->validate([
             'forma_pagamento' => 'required|in:dinheiro,pix,cartao_credito,cartao_debito',
-            'valor' => 'required|numeric|min:0.01',
-            'troco' => 'nullable|numeric|min:0',
-            'taxa_servico' => 'nullable|numeric|min:0',
-            'desconto' => 'nullable|numeric|min:0',
-            'observacoes' => 'nullable|string|max:500',
-            'fechar_conta' => 'nullable|string',
+            'valor'           => 'required|numeric|min:0.01',
+            'valor_recebido'  => 'nullable|numeric|min:0',
+            'troco'           => 'nullable|numeric|min:0',
+            'taxa_servico'    => 'nullable|numeric|min:0',
+            'couvert'         => 'nullable|numeric|min:0',
+            'desconto'        => 'nullable|numeric|min:0',
+            'observacoes'     => 'nullable|string|max:500',
+            'fechar_conta'    => 'nullable|string',
         ]);
 
         \Illuminate\Support\Facades\Log::info('processarPagamento called', [
@@ -73,6 +74,7 @@ class FechamentoController extends Controller
             'valor' => $request->valor,
             'desconto' => $request->desconto,
             'taxa_servico' => $request->taxa_servico,
+            'couvert' => $request->couvert,
             'fechar_conta' => $request->fechar_conta,
         ]);
 
@@ -89,24 +91,27 @@ class FechamentoController extends Controller
                 ->first();
 
             $taxaServicoRaw = (float) ($request->taxa_servico ?? 0);
+            $couvertRaw = (float) ($request->couvert ?? 0);
             $desconto = (float) ($request->desconto ?? 0);
             $valorPago = (float) $request->valor;
 
             // Se taxa_servico não veio no request mas é um fechamento total, calculamos
             if ($request->fechar_conta === 'true' && ! $request->has('taxa_servico')) {
-                $taxaServicoRaw = $pedido->total * 0.10;
+                $taxaServicoRaw = $pedido->total * ConfigHelper::taxaServicoFracao();
             }
 
-            $totalComTaxa = (float) $pedido->total + $taxaServicoRaw - $desconto;
+            $totalComTaxa = (float) $pedido->total + $taxaServicoRaw + $couvertRaw - $desconto;
 
             // Criar pagamento
             $pagamento = Pagamento::create([
-                'pedido_id' => $pedido->id,
+                'pedido_id'      => $pedido->id,
                 'atendimento_id' => $atendimento?->id,
-                'valor' => $valorPago,
+                'valor'          => $valorPago,
+                'valor_recebido' => (float) ($request->valor_recebido ?? $valorPago),
+                'troco'          => (float) ($request->troco ?? 0),
                 'forma_pagamento' => $request->forma_pagamento,
-                'status' => 'confirmado',
-                'observacoes' => $request->observacoes ?? '',
+                'status'         => 'confirmado',
+                'observacoes'    => $request->observacoes ?? '',
             ]);
 
             // Somar todos os pagamentos já feitos para este pedido
@@ -122,6 +127,7 @@ class FechamentoController extends Controller
                 'totalComTaxa' => $totalComTaxa,
                 'ehFechamentoTotal' => $ehFechamentoTotal,
                 'taxaServicoRaw' => $taxaServicoRaw,
+                'couvertRaw' => $couvertRaw,
                 'desconto' => $desconto,
                 'pedidoTotalOriginal' => $pedido->total,
             ]);
@@ -129,35 +135,82 @@ class FechamentoController extends Controller
             if ($ehFechamentoTotal) {
                 // Atualizar pedido
                 $pedido->update([
-                    'status' => 'pago',
+                    'status'       => 'pago',
                     'taxa_servico' => $taxaServicoRaw,
-                    'desconto' => $desconto,
-                    'total' => $totalComTaxa,
+                    'couvert'      => $couvertRaw,
+                    'desconto'     => $desconto,
+                    'total'        => $totalComTaxa,
                 ]);
 
-                // Liberar mesa
-                $pedido->mesa->update(['status' => 'livre']);
+                // Verificar se ainda há outras comandas abertas nesta mesa
+                $comandasAbertas = Pedido::where('mesa_id', $pedido->mesa_id)
+                    ->whereIn('status', ['pendente', 'em_preparo'])
+                    ->count();
 
-                \Illuminate\Support\Facades\Log::info('Mesa liberated', ['mesa_id' => $pedido->mesa_id]);
+                if ($comandasAbertas === 0) {
+                    // Última comanda: libera a mesa e encerra o atendimento
+                    $pedido->mesa->update(['status' => 'livre']);
 
-                if ($atendimento) {
-                    $atendimento->update(['encerrado_em' => now()]);
+                    if ($atendimento) {
+                        $atendimento->update([
+                            'status' => 'encerrado',
+                            'encerrado_em' => now()
+                        ]);
+                    }
+
+                    \Illuminate\Support\Facades\Log::info('Mesa liberada — todas as comandas fechadas', ['mesa_id' => $pedido->mesa_id]);
+                } else {
+                    \Illuminate\Support\Facades\Log::info('Comanda fechada, mesa mantida ocupada', [
+                        'mesa_id'          => $pedido->mesa_id,
+                        'comandas_abertas' => $comandasAbertas,
+                    ]);
                 }
 
-                // Atualizar caixa se estiver aberto
+                // Atualizar caixa
                 $caixa = Caixa::getDia();
                 if ($caixa && $caixa->status === 'aberto') {
                     $formaPagamento = match ($request->forma_pagamento) {
-                        'dinheiro' => 'dinheiro',
-                        'pix' => 'pix',
+                        'dinheiro'                        => 'dinheiro',
+                        'pix'                             => 'pix',
                         'cartao_credito', 'cartao_debito' => 'cartao',
-                        default => 'dinheiro',
+                        default                           => 'dinheiro',
+                    };
+                    $caixa->atualizarVendas($formaPagamento, $valorPago);
+                }
+            } else {
+                // Pagamento parcial — apenas atualiza o caixa
+                $caixa = Caixa::getDia();
+                if ($caixa && $caixa->status === 'aberto') {
+                    $formaPagamento = match ($request->forma_pagamento) {
+                        'dinheiro'                        => 'dinheiro',
+                        'pix'                             => 'pix',
+                        'cartao_credito', 'cartao_debito' => 'cartao',
+                        default                           => 'dinheiro',
                     };
                     $caixa->atualizarVendas($formaPagamento, $valorPago);
                 }
             }
 
             DB::commit();
+
+            $comandasRestantes = Pedido::where('mesa_id', $pedido->mesa_id)
+                ->whereIn('status', ['pendente', 'em_preparo'])
+                ->count();
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Pagamento registrado com sucesso!',
+                    'comandas_restantes' => $comandasRestantes,
+                    'mesa_id' => $pedido->mesa_id
+                ]);
+            }
+
+            // Decide para onde redirecionar (para requisições normais/Inertia)
+            if ($ehFechamentoTotal && $comandasRestantes > 0) {
+                return redirect()->route('pdv.show', $pedido->mesa_id)
+                    ->with('success', 'Comanda fechada! ' . $comandasRestantes . ' comanda(s) restante(s).');
+            }
 
             return redirect()->route('mesas.index')->with('success', 'Pagamento registrado com sucesso!');
 
@@ -179,7 +232,7 @@ class FechamentoController extends Controller
         ]);
 
         $pedido->load(['itens.item', 'mesa']);
-        $taxaServico = $pedido->total * 0.10;
+        $taxaServico = $pedido->total * ConfigHelper::taxaServicoFracao();
         $totalComTaxa = $pedido->total + $taxaServico;
 
         $atendimento = Atendimento::where('mesa_id', $pedido->mesa_id)
@@ -220,13 +273,13 @@ class FechamentoController extends Controller
 
     public function imprimirComanda(Pedido $pedido)
     {
-        $pedido->load(['itens.item', 'mesa']);
+        $pedido->load(['itens.item', 'mesa', 'garcom']);
         $atendimento = Atendimento::where('mesa_id', $pedido->mesa_id)
             ->whereNull('encerrado_em')
             ->with('garcom')
             ->first();
 
-        $taxaServico = $pedido->total * 0.10;
+        $taxaServico = $pedido->total * ConfigHelper::taxaServicoFracao();
         $totalComTaxa = $pedido->total + $taxaServico;
 
         return inertia('PDV/Comanda', [

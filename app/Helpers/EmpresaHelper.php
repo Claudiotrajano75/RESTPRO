@@ -56,11 +56,12 @@ class EmpresaHelper
             'cnpj'                       => self::getCnpj(),
             'endereco'                   => self::getEndereco(),
             'telefone'                   => self::getTelefone(),
-            // Configs financeiras (usadas pelo FechamentoModal)
-            'taxa_servico'               => (float) Configuracao::get('taxa_servico', 10),
-            'taxa_servico_ativa_padrao'  => (bool)  Configuracao::get('taxa_servico_ativa_padrao', true),
-            'couvert_valor'              => (float) Configuracao::get('couvert_valor', 0),
-            'couvert_ativo'              => (bool)  Configuracao::get('couvert_ativo', false),
+            // Configs financeiras (usadas pelo FechamentoModal e relatórios)
+            'taxa_servico'               => ConfigHelper::taxaServicoPercentual(),
+            'taxa_servico_ativa_padrao'  => ConfigHelper::taxaServicoAtivaPadrao(),
+            'comissao_garcom'            => ConfigHelper::comissaoGarcomPercentual(),
+            'couvert_valor'              => ConfigHelper::couvertValor(),
+            'couvert_ativo'              => ConfigHelper::couvertAtivo(),
         ];
     }
 }

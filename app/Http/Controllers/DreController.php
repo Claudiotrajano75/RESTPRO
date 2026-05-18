@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\ConfigHelper;
 use App\Helpers\EmpresaHelper;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
@@ -37,7 +38,7 @@ class DreController extends Controller
             ->selectRaw('SUM(pedido_itens.quantidade * COALESCE(cardapio_itens.custo, 0)) as custo_total')
             ->value('custo_total') ?? 0;
 
-        $comissaoGarcons = $faturamentoBruto * 0.05;
+        $comissaoGarcons = $faturamentoBruto * ConfigHelper::comissaoGarcomFracao();
 
         $lucroBruto = $faturamentoBruto - $custoProdutos;
         $lucroLiquido = $lucroBruto;
@@ -66,6 +67,7 @@ class DreController extends Controller
                 'quantidade_pedidos' => (int) $quantidadePedidos,
                 'ticket_medio' => (float) $ticketMedio,
                 'margem_lucro' => $faturamentoBruto > 0 ? ($lucroBruto / $faturamentoBruto) * 100 : 0,
+                'comissao_percentual' => ConfigHelper::comissaoGarcomPercentual(),
             ],
             'vendasPorDia' => $vendasPorDia,
             'vendasPorMes' => $vendasPorMes,

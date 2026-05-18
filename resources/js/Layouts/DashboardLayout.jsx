@@ -1,19 +1,22 @@
 import { Link, usePage, router } from '@inertiajs/react';
 import {
     LayoutDashboard, SquareKanban, Utensils, Book, Package, BarChart, Settings, LogOut, FolderOpen, ChevronDown,
-    ArrowUpDown, Scissors, ChefHat, Layers, UtensilsCrossed, Calendar, Download, X, Users, Calculator, Printer, ShoppingBasket, Building, XCircle, History, Wallet
+    ArrowUpDown, Scissors, ChefHat, Layers, UtensilsCrossed, Calendar, Download, X, Users, Calculator, Printer, ShoppingBasket, Building, XCircle, History, Wallet, CreditCard, Armchair, QrCode, ChevronsUpDown
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
+import Dropdown from '@/Components/Dropdown';
 
 export default function DashboardLayout({ user, header, children }) {
     const { url, props } = usePage();
-    
+    const currentUser = user || props.auth?.user;
+
     const empresa = props.empresa || {};
     const empresaNome = empresa.nome || 'RestPro';
     const empresaLogo = empresa.logo || null;
     const empresaTelefone = empresa.telefone || '';
-    
+
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [mesasOpen, setMesasOpen] = useState(url.startsWith('/mesas'));
     const [cadastrosOpen, setCadastrosOpen] = useState(url.startsWith('/cadastros'));
     const [estoqueOpen, setEstoqueOpen] = useState(url.startsWith('/estoque') || url.startsWith('/ficha') || url.startsWith('/movimentacoes'));
     const [relatoriosOpen, setRelatoriosOpen] = useState(url.startsWith('/relatorios'));
@@ -34,10 +37,10 @@ export default function DashboardLayout({ user, header, children }) {
 
     const handleInstall = async () => {
         if (!deferredPrompt) return;
-        
+
         deferredPrompt.prompt();
         const { outcome } = await deferredPrompt.userChoice;
-        
+
         if (outcome === 'accepted') {
             setShowInstallPrompt(false);
         }
@@ -46,21 +49,23 @@ export default function DashboardLayout({ user, header, children }) {
 
     const navItems = [
         { name: 'Visão Geral', icon: LayoutDashboard, href: route('dashboard'), active: url === '/dashboard' },
+        { name: 'Mesas', icon: Utensils, href: route('mesas.index'), active: url.startsWith('/mesas') && !url.startsWith('/mesas/qrcodes') },
         { name: 'Caixa', icon: Wallet, href: route('caixa.index'), active: url.startsWith('/caixa') },
         { name: 'Pedidos', icon: SquareKanban, href: route('pedidos.index'), active: url.startsWith('/pedidos') },
-        { name: 'Mesas', icon: Utensils, href: route('mesas.index'), active: url.startsWith('/mesas') },
         { name: 'Balcão', icon: ShoppingBasket, href: route('balcao.index'), active: url.startsWith('/balcao') },
         { name: 'Reservas', icon: Calendar, href: route('reservas.index'), active: url.startsWith('/reservas') },
         { name: 'DRE', icon: Calculator, href: route('dre.index'), active: url.startsWith('/dre') },
         { name: 'Auditoria', icon: History, href: route('auditoria.index'), active: url.startsWith('/auditoria') },
         { name: 'Impressão', icon: Printer, href: route('impressao.index'), active: url.startsWith('/impressao') },
+        { name: 'Assinatura', icon: CreditCard, href: route('assinatura.index'), active: url.startsWith('/assinatura') },
+        { name: 'Gerenciar QR Codes', icon: QrCode, href: route('mesas.qrcode.gerenciar'), active: url.startsWith('/mesas/qrcodes') },
     ];
 
     const relatoriosItems = [
         { name: 'Geral', icon: BarChart, href: route('relatorios.index'), active: url === '/relatorios' },
         { name: 'Vendas', icon: BarChart, href: route('relatorios.vendas'), active: url.startsWith('/relatorios/vendas') },
         { name: 'Produtos', icon: UtensilsCrossed, href: route('relatorios.produtos'), active: url.startsWith('/relatorios/produtos') },
-        { name: 'Garçons', icon: Users, href: route('relatorios.garcons'), active: url.startsWith('/relatorios-garcons') },
+        { name: 'Garçons', icon: Users, href: route('relatorios.garcons'), active: url.startsWith('/relatorios/garcons') },
         { name: 'Cancelados', icon: XCircle, href: route('relatorios.cancelados'), active: url.startsWith('/relatorios/cancelados') },
     ];
 
@@ -84,9 +89,9 @@ export default function DashboardLayout({ user, header, children }) {
                 <div className="h-24 flex items-center px-4 border-b border-zinc-700/50">
                     {empresaLogo ? (
                         <div className="flex items-center gap-3">
-                            <img 
-                                src={empresaLogo} 
-                                alt="Logo" 
+                            <img
+                                src={empresaLogo}
+                                alt="Logo"
                                 className="w-14 h-14 object-contain rounded-lg"
                             />
                             <div className="flex flex-col">
@@ -103,9 +108,8 @@ export default function DashboardLayout({ user, header, children }) {
                     )}
                 </div>
 
-              
 
-                <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto">
+                <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto sidebar-scrollbar">
                     {navItems.map((item) => {
                         const Icon = item.icon;
                         return (
@@ -120,7 +124,9 @@ export default function DashboardLayout({ user, header, children }) {
                             </Link>
                         );
                     })}
-                    
+
+
+
                     <div className="pt-4">
                         <button
                             onClick={() => setEstoqueOpen(!estoqueOpen)}
@@ -133,7 +139,7 @@ export default function DashboardLayout({ user, header, children }) {
                             </div>
                             <ChevronDown className={`w-4 h-4 transition-transform ${estoqueOpen ? 'rotate-180' : ''}`} />
                         </button>
-                        
+
                         {estoqueOpen && (
                             <div className="ml-4 mt-2 space-y-1">
                                 {estoqueItems.map((item) => (
@@ -165,7 +171,7 @@ export default function DashboardLayout({ user, header, children }) {
                             </div>
                             <ChevronDown className={`w-4 h-4 transition-transform ${cadastrosOpen ? 'rotate-180' : ''}`} />
                         </button>
-                        
+
                         {cadastrosOpen && (
                             <div className="ml-4 mt-2 space-y-1">
                                 {cadastrosItems.map((item) => {
@@ -198,7 +204,7 @@ export default function DashboardLayout({ user, header, children }) {
                             </div>
                             <ChevronDown className={`w-4 h-4 transition-transform ${relatoriosOpen ? 'rotate-180' : ''}`} />
                         </button>
-                        
+
                         {relatoriosOpen && (
                             <div className="ml-4 mt-2 space-y-1">
                                 {relatoriosItems.map((item) => {
@@ -220,34 +226,48 @@ export default function DashboardLayout({ user, header, children }) {
                     </div>
                 </nav>
 
-                <div className="p-3 border-t border-zinc-800">
-                    <div className="flex items-center gap-2 px-2 py-1 mb-1">
-                        <div className="w-6 h-6 rounded-full bg-zinc-700 flex items-center justify-center text-xs font-bold uppercase">
-                            {user?.name?.charAt(0) || 'U'}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <p className="text-xs font-medium truncate">{user?.name}</p>
-                            <p className="text-[10px] text-zinc-400 truncate">{user?.email}</p>
-                        </div>
-                    </div>
-                    <div className="flex gap-1">
-<Link
-                            href={route('configuracoes.index')}
-                             className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors text-xs"
-                         >
-                             <Settings className="w-3 h-3" />
-                             <span>Configs</span>
-                         </Link>
-                        <Link
-                            href={route('logout')}
-                            method="post"
-                            as="button"
-                            className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-red-400 hover:bg-zinc-800 hover:text-red-300 transition-colors text-xs"
+                <div className="p-4 border-t border-zinc-800/50">
+                    <Dropdown>
+                        <Dropdown.Trigger>
+                            <button className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-zinc-800 transition-all duration-200 group text-left">
+                                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-cobalt-500 to-indigo-600 flex items-center justify-center text-white font-bold shadow-lg group-hover:scale-105 transition-transform">
+                                    {currentUser?.name?.charAt(0) || 'U'}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-semibold text-white truncate">{currentUser?.name}</p>
+                                    <p className="text-xs text-zinc-400 truncate">{currentUser?.email}</p>
+                                </div>
+                                <ChevronsUpDown className="w-4 h-4 text-zinc-500 group-hover:text-zinc-300 transition-colors" />
+                            </button>
+                        </Dropdown.Trigger>
+
+                        <Dropdown.Content 
+                            align="right" 
+                            width="48" 
+                            className="bottom-full mb-2 mt-0 origin-bottom" 
+                            contentClasses="py-2 bg-zinc-900 border border-zinc-800 shadow-2xl rounded-xl"
                         >
-                            <LogOut className="w-3 h-3" />
-                            <span>Sair</span>
-                        </Link>
-                    </div>
+                            <div className="px-4 py-2 border-b border-zinc-800 mb-1">
+                                <p className="text-xs text-zinc-500 font-medium uppercase tracking-wider">Minha Conta</p>
+                            </div>
+                            <Dropdown.Link 
+                                href={route('configuracoes.index')} 
+                                className="text-zinc-300 hover:bg-zinc-800 hover:text-white flex items-center gap-2 px-4 py-2"
+                            >
+                                <Settings className="w-4 h-4" />
+                                <span>Configurações</span>
+                            </Dropdown.Link>
+                            <Dropdown.Link 
+                                href={route('logout')} 
+                                method="post" 
+                                as="button" 
+                                className="text-red-400 hover:bg-red-500/10 hover:text-red-300 flex items-center gap-2 w-full text-left px-4 py-2"
+                            >
+                                <LogOut className="w-4 h-4" />
+                                <span>Sair da Conta</span>
+                            </Dropdown.Link>
+                        </Dropdown.Content>
+                    </Dropdown>
                 </div>
             </aside>
 
@@ -261,7 +281,7 @@ export default function DashboardLayout({ user, header, children }) {
 
             {/* Mobile Menu Dropdown */}
             {isMobileMenuOpen && (
-                <div className="md:hidden fixed inset-0 z-40 bg-zinc-900 pt-16">
+                <div className="md:hidden fixed inset-0 z-40 bg-zinc-900 pt-16 overflow-y-auto sidebar-scrollbar">
                     <nav className="px-4 py-6 space-y-2">
                         {navItems.map((item) => {
                             const Icon = item.icon;
@@ -278,7 +298,7 @@ export default function DashboardLayout({ user, header, children }) {
                                 </Link>
                             );
                         })}
-                        
+
                         <div className="pt-4 border-t border-zinc-800 mt-4">
                             <p className="px-4 py-2 text-xs font-semibold text-zinc-500 uppercase tracking-wider">Estoque</p>
                             {estoqueItems.map((item) => (

@@ -72,7 +72,7 @@ class EstoqueService
     public function baixarEstoque(Pedido $pedido, ?string $usuarioId = null): array
     {
         $itensBaixados = [];
-        $erros = [];
+        $alertas = [];
 
         foreach ($pedido->itens as $item) {
             $fichaTecnicas = FichaTecnica::where('produto_id', $item->item_id)->get();
@@ -86,14 +86,26 @@ class EstoqueService
                 $ingrediente = $ficha->ingrediente;
 
                 if ($ingrediente->quantidade_atual < $quantidadeNecessaria) {
-                    $erros[] = [
-                        'produto' => $item->item->nome,
-                        'ingrediente' => $ingrediente->nome,
+                    // Estoque insuficiente — gravamos alerta mas seguimos com a baixa
+                    // (a regra de negócio do RestPro permite estoque negativo).
+                    $alertas[] = [
+                        'produto'    => $item->item->nome,
+                        'ingrediente'=> $ingrediente->nome,
                         'necessario' => $quantidadeNecessaria,
                         'disponivel' => $ingrediente->quantidade_atual,
-                        'unidade' => $ingrediente->unidade_medida,
+                        'unidade'    => $ingrediente->unidade_medida,
                     ];
-                    // Prosseguimos mesmo com erro conforme solicitado (estoque negativo permitido)
+
+                    \Illuminate\Support\Facades\Log::warning(
+                        '[EstoqueService] Baixa com estoque negativo',
+                        [
+                            'pedido_id'          => $pedido->id,
+                            'ingrediente_id'     => $ingrediente->id,
+                            'ingrediente_nome'   => $ingrediente->nome,
+                            'quantidade_atual'   => $ingrediente->quantidade_atual,
+                            'quantidade_necessaria' => $quantidadeNecessaria,
+                        ]
+                    );
                 }
 
                 $ingrediente->quantidade_atual -= $quantidadeNecessaria;
@@ -118,9 +130,14 @@ class EstoqueService
         }
 
         return [
-            'sucesso' => empty($erros),
-            'itens_baixados' => $itensBaixados,
-            'erros' => $erros,
+            // 'completo' = a operação foi até o fim (sempre true se chegamos aqui).
+            // 'alertas' = lista de itens em que o estoque ficou negativo.
+            // 'sucesso' (legado) = true quando não houve nenhum alerta.
+            'completo'        => true,
+            'alertas'         => $alertas,
+            'sucesso'         => empty($alertas),
+            'itens_baixados'  => $itensBaixados,
+            'erros'           => $alertas, // alias retrocompatível
         ];
     }
 

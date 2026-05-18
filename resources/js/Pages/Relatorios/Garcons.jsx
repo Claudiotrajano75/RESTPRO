@@ -4,10 +4,11 @@ import DashboardLayout from '@/Layouts/DashboardLayout';
 import { Head } from '@inertiajs/react';
 import { Filter, Users, DollarSign, ShoppingBag, Printer, X, Eye } from 'lucide-react';
 
-export default function Garcons({ garcons, filtros, totais }) {
+export default function Garcons({ garcons, filtros, totais, comissao_percentual }) {
     const [dataInicio, setDataInicio] = useState(filtros.data_inicio);
     const [dataFim, setDataFim] = useState(filtros.data_fim);
     const [garcomSelecionado, setGarcomSelecionado] = useState(null);
+    const comissaoPct = comissao_percentual ?? 10;
 
     const aplicarFiltro = () => {
         router.get(route('relatorios.garcons'), {
@@ -91,7 +92,7 @@ export default function Garcons({ garcons, filtros, totais }) {
                                 <Users className="w-5 h-5 text-purple-600" />
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Comissão Total (10%)</p>
+                                <p className="text-sm text-gray-500">Comissão Total ({comissaoPct}%)</p>
                                 <p className="text-xl font-bold text-gray-800">{formatarValor(totais.comissao)}</p>
                             </div>
                         </div>
@@ -106,7 +107,7 @@ export default function Garcons({ garcons, filtros, totais }) {
                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Garçom</th>
                                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Pedidos</th>
                                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Faturamento</th>
-                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Comissão (10%)</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Comissão ({comissaoPct}%)</th>
                                 <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Ações</th>
                             </tr>
                         </thead>

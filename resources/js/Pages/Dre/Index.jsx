@@ -111,7 +111,7 @@ export default function DreIndex({ auth, dre, vendasPorDia, vendasPorMes, custos
                     <div className="bg-gradient-to-r from-violet-500 to-violet-600 rounded-xl p-5 text-white shadow-lg">
                         <div className="flex items-center justify-between">
                             <div>
-                                <p className="text-violet-100 text-sm font-medium">Comissão Garçons (5%)</p>
+                                <p className="text-violet-100 text-sm font-medium">Comissão Garçons ({(dre.comissao_percentual ?? 10)}%)</p>
                                 <p className="text-2xl font-bold mt-1">{formatarMoeda(dre.comissao_garcons)}</p>
                             </div>
                             <div className="bg-white/20 rounded-xl p-3">
