@@ -9,6 +9,7 @@ use App\Models\PedidoItem;
 use App\Models\Transferencia;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class MesaController extends Controller
@@ -16,7 +17,11 @@ class MesaController extends Controller
     public function index()
     {
         try {
-            $mesas = Mesa::orderBy('numero_mesa')->get();
+            $mesas = Mesa::orderBy('numero_mesa')
+                ->with(['pedidos' => function ($query) {
+                    $query->whereIn('status', ['pendente', 'em_preparo']);
+                }])
+                ->get();
         } catch (\Exception $e) {
             $mesas = [];
         }
@@ -30,7 +35,14 @@ class MesaController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'numero_mesa' => 'required|integer|min:1|unique:mesas,numero_mesa',
+            'numero_mesa' => [
+                'required',
+                'integer',
+                'min:1',
+                Rule::unique('mesas')->where(function ($query) {
+                    return $query->where('empresa_id', auth()->user()->empresa_id);
+                })
+            ],
             'capacidade' => 'required|integer|min:1|max:20',
         ]);
 
@@ -42,7 +54,14 @@ class MesaController extends Controller
     public function update(Request $request, Mesa $mesa)
     {
         $validated = $request->validate([
-            'numero_mesa' => 'required|integer|min:1|unique:mesas,numero_mesa,'.$mesa->id,
+            'numero_mesa' => [
+                'required',
+                'integer',
+                'min:1',
+                Rule::unique('mesas')->where(function ($query) {
+                    return $query->where('empresa_id', auth()->user()->empresa_id);
+                })->ignore($mesa->id)
+            ],
             'capacidade' => 'required|integer|min:1|max:20',
         ]);
 
@@ -53,42 +72,79 @@ class MesaController extends Controller
 
     public function abrir(Mesa $mesa)
     {
-        if ($mesa->status === 'ocupada') {
+        $pedido = DB::transaction(function () use ($mesa) {
+            $mesaLocked = Mesa::lockForUpdate()->find($mesa->id);
+
+            if ($mesaLocked->status === 'ocupada') {
+                return null; // Será tratado fora da transação
+            }
+
+            $mesaLocked->update(['status' => 'ocupada']);
+
+            $user = auth()->user();
+            $garcomId = ($user && $user->is_garcom) ? $user->id : null;
+
+            // Evita criar duplicado se já houver (só por segurança)
+            $pedidoExistente = Pedido::where('mesa_id', $mesaLocked->id)
+                ->whereIn('status', ['pendente', 'em_preparo'])
+                ->first();
+
+            if ($pedidoExistente) {
+                return $pedidoExistente;
+            }
+
+            return Pedido::create([
+                'mesa_id' => $mesaLocked->id,
+                'empresa_id' => $mesaLocked->empresa_id,
+                'garcom_id' => $garcomId,
+                'status' => 'pendente',
+                'total' => 0,
+                'comanda_numero' => 1,
+            ]);
+        });
+
+        if (!$pedido) {
             return redirect()->back()->with('error', 'Mesa já está ocupada.');
         }
-
-        $mesa->update(['status' => 'ocupada']);
-
-        $user = auth()->user();
-        $garcomId = ($user && $user->is_garcom) ? $user->id : null;
-
-        Pedido::create([
-            'mesa_id' => $mesa->id,
-            'garcom_id' => $garcomId,
-            'status' => 'pendente',
-            'total' => 0,
-        ]);
 
         return redirect()->route('pdv.show', $mesa->id);
     }
 
     public function confirmarChegada(Mesa $mesa)
     {
-        if ($mesa->status !== 'reservada') {
-            return redirect()->back()->with('error', 'Esta mesa não está reservada.');
+        $pedido = DB::transaction(function () use ($mesa) {
+            $mesaLocked = Mesa::lockForUpdate()->find($mesa->id);
+
+            if ($mesaLocked->status !== 'reservada') {
+                return null;
+            }
+
+            $mesaLocked->update(['status' => 'ocupada']);
+
+            $user = auth()->user();
+            $garcomId = ($user && $user->is_garcom) ? $user->id : null;
+
+            $pedidoExistente = Pedido::where('mesa_id', $mesaLocked->id)
+                ->whereIn('status', ['pendente', 'em_preparo'])
+                ->first();
+
+            if ($pedidoExistente) {
+                return $pedidoExistente;
+            }
+
+            return Pedido::create([
+                'mesa_id' => $mesaLocked->id,
+                'empresa_id' => $mesaLocked->empresa_id,
+                'garcom_id' => $garcomId,
+                'status' => 'pendente',
+                'total' => 0,
+                'comanda_numero' => 1,
+            ]);
+        });
+
+        if (!$pedido) {
+            return redirect()->back()->with('error', 'Esta mesa não está reservada ou já foi ocupada.');
         }
-
-        $mesa->update(['status' => 'ocupada']);
-
-        $user = auth()->user();
-        $garcomId = ($user && $user->is_garcom) ? $user->id : null;
-
-        Pedido::create([
-            'mesa_id' => $mesa->id,
-            'garcom_id' => $garcomId,
-            'status' => 'pendente',
-            'total' => 0,
-        ]);
 
         return redirect()->route('pdv.show', $mesa->id);
     }
@@ -109,61 +165,89 @@ class MesaController extends Controller
             return redirect()->back()->with('error', 'A mesa de origem não está ocupada.');
         }
 
-        $pedidoOrigem = Pedido::where('mesa_id', $mesa->id)
+        $pedidosOrigem = Pedido::where('mesa_id', $mesa->id)
             ->whereIn('status', ['pendente', 'em_preparo'])
-            ->first();
+            ->get();
 
-        if (! $pedidoOrigem) {
+        if ($pedidosOrigem->isEmpty()) {
             return redirect()->back()->with('error', 'Não há pedido ativo na mesa de origem.');
         }
+
+        $atendimentoOrigem = \App\Models\Atendimento::where('mesa_id', $mesa->id)
+            ->where('status', 'ativo')
+            ->whereNull('encerrado_em')
+            ->first();
 
         $pedidoDestino = Pedido::where('mesa_id', $mesaDestino->id)
             ->whereIn('status', ['pendente', 'em_preparo'])
             ->first();
 
         if (! $pedidoDestino) {
-            DB::table('pedidos')
-                ->where('id', $pedidoOrigem->id)
-                ->update(['mesa_id' => $mesaDestino->id]);
+            foreach ($pedidosOrigem as $pedidoOrigem) {
+                DB::table('pedidos')
+                    ->where('id', $pedidoOrigem->id)
+                    ->update(['mesa_id' => $mesaDestino->id]);
+
+                Transferencia::create([
+                    'mesa_origem_id' => $mesa->id,
+                    'mesa_destino_id' => $mesaDestino->id,
+                    'pedido_origem_id' => $pedidoOrigem->id,
+                    'pedido_destino_id' => $pedidoOrigem->id,
+                    'usuario_id' => auth()->id(),
+                    'tipo' => 'transferencia',
+                    'valor_transferido' => $pedidoOrigem->total,
+                ]);
+            }
+
+            if ($atendimentoOrigem) {
+                $atendimentoOrigem->update(['mesa_id' => $mesaDestino->id]);
+            }
 
             $mesa->update(['status' => 'livre']);
             $mesaDestino->update(['status' => 'ocupada']);
+
+            return redirect()->route('mesas.index')->with('success', "Itens transferidos para Mesa {$mesaDestino->numero_mesa}.");
+        }
+
+        if ($atendimentoOrigem) {
+            $atendimentoOrigem->update(['status' => 'encerrado', 'encerrado_em' => now()]);
+        }
+
+        foreach ($pedidosOrigem as $pedidoOrigem) {
+            $itensOrigem = PedidoItem::where('pedido_id', $pedidoOrigem->id)->get();
+
+            foreach ($itensOrigem as $item) {
+                $itemExistente = PedidoItem::where('pedido_id', $pedidoDestino->id)
+                    ->where('item_id', $item->item_id)
+                    ->whereNull('observacoes')
+                    ->first();
+
+                if ($itemExistente) {
+                    $itemExistente->increment('quantidade', $item->quantidade);
+                    $itemExistente->increment('valor_total', $item->valor_total);
+                    $itemExistente->save();
+                    $item->delete();
+                } else {
+                    $item->update(['pedido_id' => $pedidoDestino->id]);
+                }
+            }
 
             Transferencia::create([
                 'mesa_origem_id' => $mesa->id,
                 'mesa_destino_id' => $mesaDestino->id,
                 'pedido_origem_id' => $pedidoOrigem->id,
-                'pedido_destino_id' => $pedidoOrigem->id,
+                'pedido_destino_id' => $pedidoDestino->id,
                 'usuario_id' => auth()->id(),
                 'tipo' => 'transferencia',
                 'valor_transferido' => $pedidoOrigem->total,
             ]);
 
-            return redirect()->route('mesas.index')->with('success', "Itens transferidos para Mesa {$mesaDestino->numero_mesa}.");
-        }
-
-        $itensOrigem = PedidoItem::where('pedido_id', $pedidoOrigem->id)->get();
-
-        foreach ($itensOrigem as $item) {
-            $itemExistente = PedidoItem::where('pedido_id', $pedidoDestino->id)
-                ->where('item_id', $item->item_id)
-                ->whereNull('observacoes')
-                ->first();
-
-            if ($itemExistente) {
-                $itemExistente->increment('quantidade', $item->quantidade);
-                $itemExistente->increment('valor_total', $item->valor_total);
-                $itemExistente->save();
-                $item->delete();
-            } else {
-                $item->update(['pedido_id' => $pedidoDestino->id]);
-            }
+            $pedidoOrigem->delete();
         }
 
         $novoTotal = PedidoItem::where('pedido_id', $pedidoDestino->id)->sum('valor_total');
         $pedidoDestino->update(['total' => $novoTotal]);
 
-        $pedidoOrigem->delete();
         $mesa->update(['status' => 'livre']);
 
         return redirect()->route('mesas.index')->with('success', "Itens mesclados para Mesa {$mesaDestino->numero_mesa}.");
@@ -191,6 +275,7 @@ class MesaController extends Controller
             $mesaDestino->update(['status' => 'ocupada']);
             $pedidoDestino = Pedido::create([
                 'mesa_id' => $mesaDestino->id,
+                'empresa_id' => $mesaDestino->empresa_id,
                 'status' => 'pendente',
                 'total' => 0,
             ]);
@@ -230,6 +315,10 @@ class MesaController extends Controller
             if ($novoTotalOrigem == 0) {
                 $pedido->delete();
                 $mesaOrigem->update(['status' => 'livre']);
+
+                \App\Models\Atendimento::where('mesa_id', $mesaOrigem->id)
+                    ->where('status', 'ativo')
+                    ->update(['status' => 'encerrado', 'encerrado_em' => now()]);
             } else {
                 $pedido->save();
             }

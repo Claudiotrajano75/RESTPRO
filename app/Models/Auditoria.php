@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 
 class Auditoria extends Model
 {
-    use HasFactory, \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use Tenantable, HasFactory, \Illuminate\Database\Eloquent\Concerns\HasUuids;
 
     protected $table = 'auditorias';
 
@@ -25,6 +26,7 @@ class Auditoria extends Model
         'user_id',
         'usuario_nome',
         'created_at',
+        'empresa_id',
     ];
 
     protected $casts = [
@@ -37,6 +39,22 @@ class Auditoria extends Model
         try {
             $user = auth()->user();
 
+            // Resolve empresa_id em ordem de prioridade:
+            //  1) explícito no payload (passado pelo trait Auditable a partir do model)
+            //  2) usuário logado
+            //  3) deduzido por dados_antes/dados_depois
+            $empresaId = $dados['empresa_id'] ?? null;
+
+            if (! $empresaId && $user && ! $user->isSuperAdmin()) {
+                $empresaId = $user->empresa_id ?? null;
+            }
+
+            if (! $empresaId) {
+                $depois = $dados['dados_depois'] ?? [];
+                $antes  = $dados['dados_antes'] ?? [];
+                $empresaId = $depois['empresa_id'] ?? $antes['empresa_id'] ?? null;
+            }
+
             static::create([
                 'tipo_acao' => $dados['tipo_acao'],
                 'modulo' => $dados['modulo'],
@@ -46,8 +64,9 @@ class Auditoria extends Model
                 'dados_depois' => $dados['dados_depois'] ?? null,
                 'descricao' => $dados['descricao'] ?? null,
                 'user_id' => $user?->id,
-                'usuario_nome' => $user?->name,
+                'usuario_nome' => $user?->name ?? ($dados['usuario_nome'] ?? 'Sistema'),
                 'created_at' => now(),
+                'empresa_id' => $empresaId,
             ]);
         } catch (\Exception $e) {
             Log::error('Erro ao registrar auditoria: '.$e->getMessage());

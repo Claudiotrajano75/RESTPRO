@@ -24,7 +24,7 @@ class BalcaoController extends Controller
 
         // Último pedido para imprimir
         $ultimoPedido = Pedido::orderBy('created_at', 'desc')
-            ->with('itens.item')
+            ->with(['itens.item', 'pagamentos'])
             ->first();
 
         return Inertia::render('Balcao/Index', [
@@ -48,6 +48,8 @@ class BalcaoController extends Controller
             'itens.*.observacoes' => 'nullable|string|max:500',
             'forma_pagamento' => 'required|in:dinheiro,pix,cartao_credito,cartao_debito',
             'taxa_servico' => 'nullable|numeric|min:0',
+            'valor_recebido' => 'nullable|numeric|min:0',
+            'troco' => 'nullable|numeric|min:0',
         ]);
 
         $subtotal = 0;
@@ -74,6 +76,7 @@ class BalcaoController extends Controller
 
         $pedido = Pedido::create([
             'mesa_id' => null,
+            'empresa_id' => auth()->user()->empresa_id,
             'total' => $total,
             'taxa_servico' => $taxaServico,
             'status' => 'pago',
@@ -82,19 +85,32 @@ class BalcaoController extends Controller
         ]);
 
         foreach ($itensParaCriar as $itemData) {
+            $itemData['empresa_id'] = $pedido->empresa_id;
             $item = $pedido->itens()->create($itemData);
             $item->load('item');
         }
 
-        $pedido->load('itens.item');
+        $pedido->load(['itens.item', 'pagamentos']);
+
+        $valorRecebido = $request->forma_pagamento === 'dinheiro'
+            ? (float) ($request->valor_recebido ?? $total)
+            : $total;
+        $troco = $request->forma_pagamento === 'dinheiro' && $valorRecebido > $total
+            ? round($valorRecebido - $total, 2)
+            : 0.0;
 
         Pagamento::create([
-            'pedido_id' => $pedido->id,
-            'valor' => $total,
+            'pedido_id'      => $pedido->id,
+            'valor'          => $total,
+            'valor_recebido' => $valorRecebido,
+            'troco'          => $troco,
             'forma_pagamento' => $request->forma_pagamento,
-            'status' => 'confirmado',
-            'observacoes' => 'Pagamento balcão',
+            'status'         => 'confirmado',
+            'observacoes'    => 'Pagamento balcão',
         ]);
+
+        // Reload with fresh pagamento
+        $pedido->load(['itens.item', 'pagamentos']);
 
         // Atualizar caixa se estiver aberto
         $caixa = Caixa::getDia();

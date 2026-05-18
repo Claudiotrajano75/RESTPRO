@@ -8,10 +8,14 @@ use App\Models\Caixa;
 use App\Models\CardapioItem;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
+use App\Scopes\EmpresaScope;
+use App\Services\ImpressaoService;
+use App\Jobs\ImprimirComandaJob;
 use Illuminate\Http\Request;
 
 class GarcomAppController extends Controller
 {
+    public function __construct(private ImpressaoService $impressao) {}
     public function adicionarItem(Request $request, Pedido $pedido)
     {
         if (!Caixa::hasCaixaAberto()) {
@@ -30,21 +34,23 @@ class GarcomAppController extends Controller
 
         $mesa = $pedido->mesa;
 
-        $atendimento = Atendimento::where('mesa_id', $mesa->id)
+        $atendimento = Atendimento::withoutGlobalScopes()
+            ->where('mesa_id', $mesa->id)
             ->where('status', 'ativo')
             ->whereNull('encerrado_em')
             ->first();
 
-        if ($atendimento && $atendimento->garcom_id != $garcomId) {
+        if ($atendimento && (string) $atendimento->garcom_id !== (string) $garcomId) {
             return back()->with('error', 'Esta mesa está sendo atendida por outro garçom!');
         }
 
         if (! $atendimento) {
-            Atendimento::create([
+            $atendimento = Atendimento::create([
                 'garcom_id' => $garcomId,
                 'mesa_id' => $mesa->id,
                 'pedido_id' => $pedido->id,
                 'status' => 'ativo',
+                'empresa_id' => $mesa->empresa_id,
             ]);
         }
 
@@ -62,6 +68,7 @@ class GarcomAppController extends Controller
         if ($request->observacoes) {
             $novoItem = PedidoItem::create([
                 'pedido_id' => $pedido->id,
+                'empresa_id' => $pedido->empresa_id,
                 'item_id' => $cardapioItem->id,
                 'quantidade' => $request->quantidade,
                 'preco_unitario' => $precoUnitario,
@@ -71,7 +78,8 @@ class GarcomAppController extends Controller
                 'status_kds' => 'pendente',
             ]);
         } else {
-            $itemExistente = PedidoItem::where('pedido_id', $pedido->id)
+            $itemExistente = PedidoItem::withoutGlobalScope(EmpresaScope::class)
+                ->where('pedido_id', $pedido->id)
                 ->where('item_id', $cardapioItem->id)
                 ->whereNull('observacoes')
                 ->first();
@@ -84,6 +92,7 @@ class GarcomAppController extends Controller
             } else {
                 $novoItem = PedidoItem::create([
                     'pedido_id' => $pedido->id,
+                    'empresa_id' => $pedido->empresa_id,
                     'item_id' => $cardapioItem->id,
                     'quantidade' => $request->quantidade,
                     'preco_unitario' => $precoUnitario,
@@ -97,6 +106,13 @@ class GarcomAppController extends Controller
         $this->atualizarTotalPedido($pedido);
 
         broadcast(new PedidoItemAtualizadoEvent($pedido, $novoItem ?? $itemExistente, 'criado'));
+
+        // Impressão automática no setor do produto (assíncrona)
+        try {
+            ImprimirComandaJob::dispatch($pedido->id);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Falha ao despachar impressao: ' . $e->getMessage());
+        }
 
         return redirect()->back()->with('success', 'Item adicionado!');
     }
@@ -116,12 +132,13 @@ class GarcomAppController extends Controller
         $pedido = $item->pedido;
         $mesa = $pedido->mesa;
 
-        $atendimento = Atendimento::where('mesa_id', $mesa->id)
+        $atendimento = Atendimento::withoutGlobalScopes()
+            ->where('mesa_id', $mesa->id)
             ->where('status', 'ativo')
             ->whereNull('encerrado_em')
             ->first();
 
-        if ($atendimento && $atendimento->garcom_id != $garcomId) {
+        if ($atendimento && (string) $atendimento->garcom_id !== (string) $garcomId) {
             return back()->with('error', 'Esta mesa está sendo atendida por outro garçom!');
         }
 
@@ -153,27 +170,41 @@ class GarcomAppController extends Controller
 
         $mesa = $pedido->mesa;
 
-        $atendimento = Atendimento::where('mesa_id', $mesa->id)
+        $atendimento = Atendimento::withoutGlobalScopes()
+            ->where('mesa_id', $mesa->id)
             ->where('status', 'ativo')
             ->whereNull('encerrado_em')
             ->first();
 
-        if ($atendimento && $atendimento->garcom_id != $garcomId) {
+        if ($atendimento && (string) $atendimento->garcom_id !== (string) $garcomId) {
             return back()->with('error', 'Esta mesa está sendo atendida por outro garçom!');
         }
 
-        $pedido->update(['status' => 'pago']);
-        $mesa->update(['status' => 'livre']);
+        $itensEmPreparo = $pedido->itens()
+            ->whereNull('cancelado_em')
+            ->whereIn('status_kds', ['pendente', 'em_preparo'])
+            ->count();
 
-        Pedido::where('mesa_id', $mesa->id)
-            ->whereIn('status', ['pendente', 'em_preparo'])
-            ->update(['status' => 'pago']);
-
-        if ($atendimento) {
-            $atendimento->update(['status' => 'encerrado', 'encerrado_em' => now()]);
+        if ($itensEmPreparo > 0) {
+            return back()->with('error', "Existem {$itensEmPreparo} item(ns) ainda não preparados. Aguarde a cozinha/bar finalizar antes de fechar a comanda.");
         }
 
-        return redirect()->route('garcom.app.index')->with('success', 'Conta fechada!');
+        $pedido->update(['status' => 'pago']);
+
+        // Só libera a mesa se não houver mais comandas abertas
+        $comandasAbertas = Pedido::where('mesa_id', $mesa->id)
+            ->whereIn('status', ['pendente', 'em_preparo'])
+            ->count();
+
+        if ($comandasAbertas === 0) {
+            $mesa->update(['status' => 'livre']);
+
+            if ($atendimento) {
+                $atendimento->update(['status' => 'encerrado', 'encerrado_em' => now()]);
+            }
+        }
+
+        return redirect()->route('garcom.app.index')->with('success', 'Comanda fechada!');
     }
 
     private function atualizarTotalPedido(Pedido $pedido)
@@ -182,5 +213,116 @@ class GarcomAppController extends Controller
             ->whereNull('cancelado_em')
             ->sum('valor_total');
         $pedido->update(['total' => $total]);
+    }
+
+    /**
+     * Cria uma nova comanda dentro de uma mesa já ocupada
+     */
+    public function novaComanda(Request $request, \App\Models\Mesa $mesa)
+    {
+        if (!\App\Models\Caixa::hasCaixaAberto()) {
+            return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
+        }
+
+        $garcomId = session('garcom_id');
+        if (!$garcomId) {
+            return back()->with('error', 'Você precisa estar logado!');
+        }
+
+        $request->validate([
+            'comanda_nome' => 'nullable|string|max:100',
+        ]);
+
+        // Transação com lock para evitar dois garçons criando a mesma comanda
+        $pedido = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $mesa, $garcomId) {
+            // Calcula o próximo número dentro da transação (lock evita números iguais)
+            $numeroComanda = \App\Models\Pedido::where('mesa_id', $mesa->id)
+                ->lockForUpdate()
+                ->max('comanda_numero') + 1;
+
+            return \App\Models\Pedido::create([
+                'mesa_id'        => $mesa->id,
+                'empresa_id'     => $mesa->empresa_id,
+                'garcom_id'      => $garcomId,
+                'status'         => 'pendente',
+                'total'          => 0,
+                'origem'         => 'garcom',
+                'comanda_numero' => $numeroComanda,
+                'comanda_nome'   => $request->comanda_nome ?: null,
+            ]);
+        });
+
+        return redirect()->route('garcom.app.pedido', $pedido->id)
+            ->with('success', 'Nova comanda criada: ' . $pedido->label_comanda . '!');
+    }
+
+    /**
+     * Abre a primeira comanda de uma mesa livre (com nome opcional)
+     */
+    public function abrirMesa(Request $request, \App\Models\Mesa $mesa)
+    {
+        \Illuminate\Support\Facades\Log::info('abrirMesa chamado', [
+            'mesa_id' => $mesa->id,
+            'garcom_id' => session('garcom_id'),
+            'caixa_aberto' => \App\Models\Caixa::hasCaixaAberto(),
+        ]);
+
+        if (!\App\Models\Caixa::hasCaixaAberto()) {
+            \Illuminate\Support\Facades\Log::warning('abrirMesa: caixa NÃO aberto');
+            return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
+        }
+
+        $garcomId = session('garcom_id');
+        if (!$garcomId) {
+            \Illuminate\Support\Facades\Log::warning('abrirMesa: garcom_id NÃO encontrado na sessão');
+            return redirect()->route('garcom.login');
+        }
+
+        $request->validate([
+            'comanda_nome' => 'nullable|string|max:100',
+        ]);
+
+        // Usa transação com lock para evitar duplicatas por clique duplo ou requisições paralelas
+        $pedido = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $mesa, $garcomId) {
+            // Bloqueia a linha da mesa para evitar race condition
+            $mesaLocked = \App\Models\Mesa::lockForUpdate()->find($mesa->id);
+
+            // Verifica se já existe alguma comanda aberta
+            $pedidoExistente = \App\Models\Pedido::where('mesa_id', $mesaLocked->id)
+                ->whereIn('status', ['pendente', 'em_preparo'])
+                ->first();
+
+            if ($pedidoExistente) {
+                // Já existe — retorna ela (evita duplicata)
+                return $pedidoExistente;
+            }
+
+            $pedido = \App\Models\Pedido::create([
+                'mesa_id'        => $mesaLocked->id,
+                'empresa_id'     => $mesaLocked->empresa_id,
+                'garcom_id'      => $garcomId,
+                'status'         => 'pendente',
+                'total'          => 0,
+                'origem'         => 'garcom',
+                'comanda_numero' => 1,
+                'comanda_nome'   => $request->comanda_nome ?: null,
+            ]);
+
+            // Cria atendimento para o garçom que abriu a mesa
+            Atendimento::create([
+                'garcom_id' => $garcomId,
+                'mesa_id'   => $mesaLocked->id,
+                'pedido_id' => $pedido->id,
+                'status'    => 'ativo',
+                'empresa_id' => $mesaLocked->empresa_id,
+            ]);
+
+            $mesaLocked->update(['status' => 'ocupada']);
+
+            return $pedido;
+        });
+
+        return redirect()->route('garcom.app.pedido', $pedido->id)
+            ->with('success', 'Mesa aberta!');
     }
 }

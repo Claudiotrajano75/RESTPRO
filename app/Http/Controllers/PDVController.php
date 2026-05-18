@@ -26,49 +26,61 @@ class PDVController extends Controller
             return redirect()->route('mesas.index')->with('error', 'A mesa não está aberta.');
         }
 
+        // ── Mesas agrupadas (mesas físicas diferentes) ──────────────────
         $mesaIds = [$mesa->id];
-
         if ($mesa->é_principal) {
             $mesasAgrupadas = Mesa::where('mesa_agrupada_id', $mesa->id)->pluck('id')->toArray();
             $mesaIds = array_merge($mesaIds, $mesasAgrupadas);
         }
-
         if ($mesa->mesa_agrupada_id) {
             $mesaIds[] = $mesa->mesa_agrupada_id;
         }
 
-        $pedidos = Pedido::whereIn('mesa_id', $mesaIds)
+        // Busca todos os pedidos: das mesas agrupadas + comandas da mesa atual
+        $todosPedidos = Pedido::whereIn('mesa_id', $mesaIds)
             ->whereIn('status', ['pendente', 'em_preparo'])
-            ->with(['itens.item', 'mesa'])
+            ->with(['itens.item', 'mesa', 'garcom'])
+            ->orderBy('comanda_numero')
             ->get();
 
-        if ($pedidos->isEmpty()) {
+        // ── Múltiplas comandas da MESMA mesa ───────────────────────────
+        // Separa as comandas da mesa atual das de outras mesas (agrupamento)
+        $comandasDaMesa = $todosPedidos->where('mesa_id', $mesa->id)->values();
+        $pedidosDeOutrasMesas = $todosPedidos->where('mesa_id', '!=', $mesa->id)->values();
+
+        if ($todosPedidos->isEmpty()) {
+            // Mesa sem pedido → cria um pedido em branco
             $user = auth()->user();
             $garcomId = ($user && $user->is_garcom) ? $user->id : null;
-
             $pedido = Pedido::create([
-                'mesa_id' => $mesa->id,
-                'garcom_id' => $garcomId,
-                'status' => 'pendente',
-                'total' => 0,
+                'mesa_id'        => $mesa->id,
+                'empresa_id'     => $mesa->empresa_id,
+                'garcom_id'      => $garcomId,
+                'status'         => 'pendente',
+                'total'          => 0,
+                'comanda_numero' => 1,
             ]);
-        } else {
-            $pedido = $pedidos->first();
+            $comandasDaMesa = collect([$pedido]);
+        }
 
-            if ($pedidos->count() > 1) {
-                $todosItens = [];
-                $totalGeral = 0;
-                foreach ($pedidos as $p) {
-                    foreach ($p->itens as $item) {
-                        $item->mesa_numero = $p->mesa->numero_mesa;
-                        $todosItens[] = $item;
-                        $totalGeral += $item->valor_total;
-                    }
+        // Pedido ativo = primeira comanda da mesa (para compatibilidade)
+        $pedido = $comandasDaMesa->first();
+
+        // ── Mesas agrupadas: mescla itens de outras mesas no pedido ────
+        if ($pedidosDeOutrasMesas->isNotEmpty()) {
+            $todosItens = $pedido->itens->values()->all();
+            $totalGeral = $pedido->total;
+            foreach ($pedidosDeOutrasMesas as $p) {
+                foreach ($p->itens as $item) {
+                    $item->mesa_numero = $p->mesa->numero_mesa;
+                    $todosItens[] = $item;
+                    $totalGeral += floatval($item->valor_total);
                 }
-                $pedido->itens = $todosItens;
-                $pedido->total = $totalGeral;
-                $pedido->pedidos_agrupados = $pedidos->count();
             }
+            // Usa setRelation para garantir que Inertia serializa corretamente
+            $pedido->setRelation('itens', collect($todosItens));
+            $pedido->total = $totalGeral;
+            $pedido->pedidos_agrupados = $todosPedidos->count();
         }
 
         $todasMesas = Mesa::orderBy('numero_mesa')->get();
@@ -77,18 +89,20 @@ class PDVController extends Controller
         })->values();
 
         $categorias = CardapioItem::pluck('categoria')->unique()->values();
-        $cardapio = CardapioItem::orderBy('nome')->get();
-        $mesas = Mesa::orderBy('numero_mesa')->get();
+        $cardapio   = CardapioItem::orderBy('nome')->get();
+        $mesas      = Mesa::orderBy('numero_mesa')->get();
 
         return Inertia::render('PDV/Index', [
-            'mesa' => $mesa,
-            'mesasAgrupadas' => $mesasAgrupadasInfo,
-            'pedido' => $pedido,
-            'cardapio' => $cardapio,
-            'categorias' => $categorias,
-            'mesas' => $mesas,
+            'mesa'          => $mesa,
+            'mesasAgrupadas'=> $mesasAgrupadasInfo,
+            'pedido'        => $pedido,
+            'pedidos'       => $comandasDaMesa,   // ← NOVO: todas as comandas da mesa
+            'cardapio'      => $cardapio,
+            'categorias'    => $categorias,
+            'mesas'         => $mesas,
         ]);
     }
+
 
     public function adicionarItem(Request $request, Pedido $pedido)
     {
@@ -214,6 +228,7 @@ class PDVController extends Controller
             'dados_antes' => $dadosAntes,
             'dados_depois' => ['cancelado_em' => now()->toDateTimeString()],
             'descricao' => "Removeu item: {$item->item->nome} (Qtd: {$item->quantidade})",
+            'empresa_id' => $item->empresa_id,
         ]);
 
         $this->atualizarTotalPedido($pedido);
@@ -258,6 +273,7 @@ class PDVController extends Controller
             'dados_antes' => $dadosAntes,
             'dados_depois' => ['cancelado_em' => now()->toDateTimeString()],
             'descricao' => "Cancelou item: {$item->item->nome} (Qtd: {$item->quantidade})",
+            'empresa_id' => $item->empresa_id,
         ]);
 
         $this->atualizarTotalPedido($pedido);
@@ -272,9 +288,27 @@ class PDVController extends Controller
         }
 
         $pedido->update(['status' => 'pago']);
-        $pedido->mesa->update(['status' => 'livre']);
+        $mesa = $pedido->mesa;
 
-        return redirect()->route('mesas.index')->with('success', 'Conta faturada com sucesso!');
+        // Verificar se ainda há comandas abertas nesta mesa
+        $comandasAbertas = Pedido::where('mesa_id', $mesa->id)
+            ->whereIn('status', ['pendente', 'em_preparo'])
+            ->count();
+
+        if ($comandasAbertas === 0) {
+            // Última comanda: libera a mesa e encerra o atendimento
+            $mesa->update(['status' => 'livre']);
+
+            \App\Models\Atendimento::where('mesa_id', $mesa->id)
+                ->where('status', 'ativo')
+                ->update(['status' => 'encerrado', 'encerrado_em' => now()]);
+
+            return redirect()->route('mesas.index')->with('success', 'Todas as comandas foram fechadas!');
+        }
+
+        // Ainda há comandas abertas: volta para o PDV da mesa
+        return redirect()->route('pdv.show', $mesa->id)
+            ->with('success', 'Comanda fechada! ' . $comandasAbertas . ' comanda(s) restante(s).');
     }
 
     public function cancelarPedido(Mesa $mesa)
@@ -293,6 +327,10 @@ class PDVController extends Controller
             $pedido->update(['status' => 'cancelado']);
             $mesa->update(['status' => 'livre']);
 
+            \App\Models\Atendimento::where('mesa_id', $mesa->id)
+                ->where('status', 'ativo')
+                ->update(['status' => 'encerrado', 'encerrado_em' => now()]);
+
             Auditoria::registrar([
                 'tipo_acao' => 'cancelar',
                 'modulo' => 'Pedido',
@@ -301,10 +339,45 @@ class PDVController extends Controller
                 'dados_antes' => $dadosAntes,
                 'dados_depois' => ['status' => 'cancelado'],
                 'descricao' => "Cancelou pedido da Mesa {$mesa->numero_mesa}",
+                'empresa_id' => $pedido->empresa_id,
             ]);
         }
 
         return redirect()->route('mesas.index')->with('success', 'Pedido cancelado com sucesso!');
+    }
+
+    public function sair(Mesa $mesa)
+    {
+        // Pega a última comanda pendente desta mesa
+        $pedido = Pedido::where('mesa_id', $mesa->id)
+            ->where('status', 'pendente')
+            ->withCount('itens')
+            ->orderBy('id', 'desc')
+            ->first();
+
+        // Se o pedido existir, não tiver itens e o total for zero
+        if ($pedido && $pedido->itens_count === 0 && floatval($pedido->total) === 0.0) {
+            $pedido->delete(); // Apaga o fantasma do banco silenciosamente
+            
+            // Verifica se tem outras comandas na mesa
+            $comandasAtivas = Pedido::where('mesa_id', $mesa->id)
+                ->whereIn('status', ['pendente', 'em_preparo'])
+                ->count();
+                
+            // Se não tem mais nada, a mesa volta a ficar livre
+            if ($comandasAtivas === 0) {
+                $mesa->update(['status' => 'livre']);
+                
+                \App\Models\Atendimento::where('mesa_id', $mesa->id)
+                    ->where('status', 'ativo')
+                    ->update(['status' => 'encerrado', 'encerrado_em' => now()]);
+            }
+            
+            return redirect()->route('mesas.index');
+        }
+
+        // Se tinha itens, não apaga, apenas volta
+        return redirect()->route('mesas.index');
     }
 
     private function atualizarTotalPedido(Pedido $pedido)

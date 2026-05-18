@@ -44,6 +44,10 @@ trait Auditable
 
         $descricao = $this->getAuditarDescricao($tipo, $antes, $depois);
 
+        // Usa o empresa_id do próprio model auditado para garantir isolamento
+        // multi-tenant mesmo em fluxos públicos (cardápio QR, app garçom, etc.).
+        $empresaId = $this->empresa_id ?? null;
+
         Auditoria::registrar([
             'tipo_acao' => $tipo,
             'modulo' => $modulo,
@@ -52,6 +56,7 @@ trait Auditable
             'dados_antes' => $antes,
             'dados_depois' => $depois,
             'descricao' => $descricao,
+            'empresa_id' => $empresaId,
         ]);
     }
 
