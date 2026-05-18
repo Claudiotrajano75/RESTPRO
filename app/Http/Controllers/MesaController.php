@@ -356,10 +356,10 @@ class MesaController extends Controller
 
         $mesa->update([
             'mesa_agrupada_id' => $mesaPrincipal->id,
-            'é_principal' => false,
+            'is_principal' => false,
         ]);
 
-        $mesaPrincipal->update(['é_principal' => true]);
+        $mesaPrincipal->update(['is_principal' => true]);
 
         return redirect()->back()->with('success', "Mesa {$mesa->numero_mesa} agrupada com Mesa {$mesaPrincipal->numero_mesa}.");
     }
@@ -370,13 +370,13 @@ class MesaController extends Controller
 
         $mesa->update([
             'mesa_agrupada_id' => null,
-            'é_principal' => false,
+            'is_principal' => false,
         ]);
 
         if ($mesaPrincipal && ! $mesaPrincipal->mesaAgrupada) {
             $outrasAgrupadas = Mesa::where('mesa_agrupada_id', $mesaPrincipal->id)->count();
             if ($outrasAgrupadas === 0) {
-                $mesaPrincipal->update(['é_principal' => false]);
+                $mesaPrincipal->update(['is_principal' => false]);
             }
         }
 

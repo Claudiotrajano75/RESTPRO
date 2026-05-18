@@ -298,7 +298,7 @@ export default function MesasIndex({ auth, mesas, errors }) {
                                         >
                                             <ArrowRightLeft className="w-3 h-3 text-gray-600" />
                                         </button>
-                                        {!mesa.mesa_agrupada_id && !mesa.é_principal && (
+                                        {!mesa.mesa_agrupada_id && !mesa.is_principal && (
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); setAgruparModal({ open: true, mesa }); }}
                                                 className="absolute bottom-1 left-1 p-1 bg-orange-100 hover:bg-orange-200 rounded-full shadow-sm transition-all opacity-0 group-hover:opacity-100"
@@ -330,7 +330,7 @@ export default function MesasIndex({ auth, mesas, errors }) {
                                                 <GitMerge className="w-3 h-3 text-orange-600" />
                                             </button>
                                         )}
-                                        {mesa.é_principal && (
+                                        {mesa.is_principal && (
                                             <span className="absolute bottom-1 right-1 px-1 py-0.5 bg-orange-500 text-white text-[8px] rounded-full font-bold opacity-0 group-hover:opacity-100 transition-all">
                                                 CHEFE
                                             </span>
