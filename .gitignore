@@ -19,6 +19,10 @@
 /storage/*.key
 /storage/pail
 /vendor
+/scratch
+*.bak
+backup_restpro_*.sql
+database/*.sqlite.bak-*
 Homestead.json
 Homestead.yaml
 Thumbs.db
