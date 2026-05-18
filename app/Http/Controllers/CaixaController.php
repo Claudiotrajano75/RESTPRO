@@ -3,6 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Helpers\EmpresaHelper;
+use App\Http\Requests\Caixa\AbrirCaixaRequest;
+use App\Http\Requests\Caixa\FecharCaixaRequest;
+use App\Http\Requests\Caixa\MovimentoRequest;
+use App\Http\Requests\Caixa\RegistrarVendaRequest;
 use App\Models\Caixa;
 use App\Models\CaixaFechamento;
 use App\Models\CaixaMovimento;
@@ -13,12 +17,19 @@ class CaixaController extends Controller
 {
     public function index()
     {
+        $historico = Caixa::with(['usuario', 'fechamento', 'fechamento.usuario'])
+            ->where('status', 'fechado')
+            ->orderBy('fechamento_at', 'desc')
+            ->limit(15)
+            ->get();
+
         return inertia('Caixa/Index', [
             'empresa' => EmpresaHelper::getAll(),
+            'historico' => $historico,
         ]);
     }
 
-    public function abrir(Request $request)
+    public function abrir(AbrirCaixaRequest $request)
     {
         if (Caixa::hasCaixaAberto()) {
             return response()->json([
@@ -27,10 +38,7 @@ class CaixaController extends Controller
             ], 422);
         }
 
-        $validated = $request->validate([
-            'saldo_inicial' => 'required|numeric|min:0',
-            'observacao' => 'nullable|string|max:500',
-        ]);
+        $validated = $request->validated();
 
         $caixa = Caixa::abrir(
             (float) $validated['saldo_inicial'],
@@ -45,7 +53,7 @@ class CaixaController extends Controller
         ]);
     }
 
-    public function fechar(Request $request)
+    public function fechar(FecharCaixaRequest $request)
     {
         $caixa = Caixa::getDia();
         
@@ -56,10 +64,7 @@ class CaixaController extends Controller
             ], 422);
         }
 
-        $validated = $request->validate([
-            'saldo_contado' => 'required|numeric|min:0',
-            'observacao' => 'nullable|string|max:500',
-        ]);
+        $validated = $request->validated();
 
         $resultado = $caixa->fechar(
             (float) $validated['saldo_contado'],
@@ -74,7 +79,7 @@ class CaixaController extends Controller
         ]);
     }
 
-    public function movimento(Request $request)
+    public function movimento(MovimentoRequest $request)
     {
         $caixa = Caixa::getDia();
         
@@ -85,12 +90,7 @@ class CaixaController extends Controller
             ], 422);
         }
 
-        $validated = $request->validate([
-            'tipo' => 'required|in:suprimento,sangria,desconto,cancelamento,retirada,estorno',
-            'valor' => 'required|numeric|min:0.01',
-            'subtipo' => 'nullable|in:dinheiro,pix,cartao,voucher',
-            'motivo' => 'nullable|string|max:500',
-        ]);
+        $validated = $request->validated();
 
         $caixa->registrarMovimento(
             $validated['tipo'],
@@ -107,7 +107,7 @@ class CaixaController extends Controller
         ]);
     }
 
-    public function registrarVenda(Request $request)
+    public function registrarVenda(RegistrarVendaRequest $request)
     {
         $caixa = Caixa::getDia();
         
@@ -118,10 +118,7 @@ class CaixaController extends Controller
             ], 422);
         }
 
-        $validated = $request->validate([
-            'forma_pagamento' => 'required|in:dinheiro,pix,cartao,voucher',
-            'valor' => 'required|numeric|min:0.01',
-        ]);
+        $validated = $request->validated();
 
         $caixa->atualizarVendas($validated['forma_pagamento'], (float) $validated['valor']);
 

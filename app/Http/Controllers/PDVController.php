@@ -3,6 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Events\PedidoItemAtualizadoEvent;
+use App\Http\Requests\Pdv\AdicionarItemRequest;
+use App\Http\Requests\Pdv\AtualizarItemRequest;
+use App\Http\Requests\Pdv\AtualizarQuantidadeRequest;
+use App\Http\Requests\Pdv\CancelarItemRequest;
 use App\Models\Auditoria;
 use App\Models\Caixa;
 use App\Models\CardapioItem;
@@ -28,7 +32,7 @@ class PDVController extends Controller
 
         // ── Mesas agrupadas (mesas físicas diferentes) ──────────────────
         $mesaIds = [$mesa->id];
-        if ($mesa->é_principal) {
+        if ($mesa->is_principal) {
             $mesasAgrupadas = Mesa::where('mesa_agrupada_id', $mesa->id)->pluck('id')->toArray();
             $mesaIds = array_merge($mesaIds, $mesasAgrupadas);
         }
@@ -104,17 +108,11 @@ class PDVController extends Controller
     }
 
 
-    public function adicionarItem(Request $request, Pedido $pedido)
+    public function adicionarItem(AdicionarItemRequest $request, Pedido $pedido)
     {
         if (!Caixa::hasCaixaAberto()) {
             return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
         }
-
-        $request->validate([
-            'item_id' => 'required|exists:cardapio_itens,id',
-            'quantidade' => 'required|integer|min:1',
-            'observacoes' => 'nullable|string|max:500',
-        ]);
 
         $cardapioItem = CardapioItem::findOrFail($request->item_id);
         $observacoes = $request->observacoes ? trim($request->observacoes) : null;
@@ -160,12 +158,8 @@ class PDVController extends Controller
         return redirect()->back();
     }
 
-    public function updateItem(Request $request, PedidoItem $item)
+    public function updateItem(AtualizarItemRequest $request, PedidoItem $item)
     {
-        $request->validate([
-            'observacoes' => 'nullable|string|max:500',
-        ]);
-
         $observacoes = $request->observacoes ? trim($request->observacoes) : null;
         $item->update(['observacoes' => $observacoes]);
 
@@ -174,15 +168,11 @@ class PDVController extends Controller
         return redirect()->back();
     }
 
-    public function updateQuantidade(Request $request, PedidoItem $item)
+    public function updateQuantidade(AtualizarQuantidadeRequest $request, PedidoItem $item)
     {
         if (!Caixa::hasCaixaAberto()) {
             return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
         }
-
-        $request->validate([
-            'quantidade' => 'required|integer|min:1',
-        ]);
 
         $item->update([
             'quantidade' => $request->quantidade,
@@ -196,7 +186,7 @@ class PDVController extends Controller
         return redirect()->back();
     }
 
-    public function removerItem(Request $request, PedidoItem $item)
+    public function removerItem(CancelarItemRequest $request, PedidoItem $item)
     {
         if (!Caixa::hasCaixaAberto()) {
             return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
@@ -236,7 +226,7 @@ class PDVController extends Controller
         return redirect()->back()->with('success', 'Item removido!');
     }
 
-    public function cancelarItem(Request $request, PedidoItem $item)
+    public function cancelarItem(CancelarItemRequest $request, PedidoItem $item)
     {
         \Illuminate\Support\Facades\Log::info('cancelarItem START', [
             'item_id' => $item->id,

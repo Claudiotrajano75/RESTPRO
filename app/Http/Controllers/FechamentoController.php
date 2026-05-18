@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Helpers\ConfigHelper;
+use App\Http\Requests\Pdv\ProcessarPagamentoRequest;
 use App\Models\Atendimento;
 use App\Models\Auditoria;
 use App\Models\Caixa;
@@ -50,23 +51,11 @@ class FechamentoController extends Controller
         ]);
     }
 
-    public function processarPagamento(Request $request, Pedido $pedido)
+    public function processarPagamento(ProcessarPagamentoRequest $request, Pedido $pedido)
     {
         if (!Caixa::hasCaixaAberto()) {
             return redirect()->route('caixa.index')->with('error', 'É necessário abrir o caixa antes de processar pagamentos.');
         }
-
-        $request->validate([
-            'forma_pagamento' => 'required|in:dinheiro,pix,cartao_credito,cartao_debito',
-            'valor'           => 'required|numeric|min:0.01',
-            'valor_recebido'  => 'nullable|numeric|min:0',
-            'troco'           => 'nullable|numeric|min:0',
-            'taxa_servico'    => 'nullable|numeric|min:0',
-            'couvert'         => 'nullable|numeric|min:0',
-            'desconto'        => 'nullable|numeric|min:0',
-            'observacoes'     => 'nullable|string|max:500',
-            'fechar_conta'    => 'nullable|string',
-        ]);
 
         \Illuminate\Support\Facades\Log::info('processarPagamento called', [
             'pedido_id' => $pedido->id,
