@@ -5,6 +5,9 @@ import { UtensilsCrossed, User, ArrowRight, Building2, ChevronDown } from 'lucid
 const STORAGE_KEY = 'restpro_garcom_empresa_slug';
 
 export default function Login({ empresas = [], empresa_slug }) {
+    const { props } = usePage();
+    const flashError = props.flash?.error;
+
     // Tenta na ordem: prop vinda do servidor (?empresa= ou sessao)
     // -> localStorage (lembra a ultima empresa nesse aparelho).
     const slugInicial =
@@ -17,6 +20,15 @@ export default function Login({ empresas = [], empresa_slug }) {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
 
+    // Mostra o flash error vindo do backend (back()->with('error', '...'))
+    // que e como o GarcomLoginController reporta credenciais invalidas.
+    useEffect(() => {
+        if (flashError) {
+            setError(flashError);
+            setLoading(false);
+        }
+    }, [flashError]);
+
     const handleSubmit = (e) => {
         e.preventDefault();
         setLoading(true);
@@ -28,9 +40,14 @@ export default function Login({ empresas = [], empresa_slug }) {
             empresa_slug: slug,
             codigo: (codigo || '').trim(),
         }, {
-            onSuccess: () => {
+            onSuccess: (page) => {
                 setLoading(false);
-                if (typeof window !== 'undefined') {
+                // O backend pode redirecionar de volta para o login com
+                // flash error (credenciais invalidas) — isso vem no onSuccess
+                // tambem porque o Inertia trata 302 como sucesso. O useEffect
+                // acima cuida de exibir.
+                const erroVindoDoFlash = page.props?.flash?.error;
+                if (! erroVindoDoFlash && typeof window !== 'undefined') {
                     window.localStorage.setItem(STORAGE_KEY, slug);
                 }
             },
