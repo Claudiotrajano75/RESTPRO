@@ -1,16 +1,16 @@
 import { Head, usePage, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
-import { UtensilsCrossed, Lock, User, ArrowRight, Building2 } from 'lucide-react';
+import { UtensilsCrossed, User, ArrowRight, Building2, ChevronDown } from 'lucide-react';
 
 const STORAGE_KEY = 'restpro_garcom_empresa_slug';
 
-export default function Login({ empresa_slug }) {
+export default function Login({ empresas = [], empresa_slug }) {
     // Tenta na ordem: prop vinda do servidor (?empresa= ou sessao)
     // -> localStorage (lembra a ultima empresa nesse aparelho).
     const slugInicial =
         empresa_slug ||
         (typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY) : '') ||
-        '';
+        (empresas.length === 1 ? empresas[0].slug : '');
 
     const [empresa, setEmpresa] = useState(slugInicial);
     const [codigo, setCodigo] = useState('');
@@ -24,13 +24,12 @@ export default function Login({ empresa_slug }) {
 
         const slug = (empresa || '').trim().toLowerCase();
 
-        router.post(route('garcom.login'), {
+        router.post(route('garcom.login.post'), {
             empresa_slug: slug,
             codigo: (codigo || '').trim(),
         }, {
             onSuccess: () => {
                 setLoading(false);
-                // Memoriza a empresa nesse aparelho para o proximo login.
                 if (typeof window !== 'undefined') {
                     window.localStorage.setItem(STORAGE_KEY, slug);
                 }
@@ -59,22 +58,34 @@ export default function Login({ empresa_slug }) {
                     <form onSubmit={handleSubmit} className="space-y-6">
                         <div>
                             <label className="block text-sm font-semibold text-gray-700 mb-2">
-                                Identificação da Empresa
+                                Empresa
                             </label>
                             <div className="relative">
                                 <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
                                     <Building2 className="w-5 h-5 text-gray-400" />
                                 </div>
-                                <input
-                                    type="text"
+                                <select
                                     value={empresa}
                                     onChange={(e) => setEmpresa(e.target.value)}
-                                    placeholder="ex: bom-sabor"
-                                    className="w-full pl-12 pr-4 py-3 text-base border-2 border-gray-200 rounded-2xl focus:border-violet-500 focus:ring-4 focus:ring-violet-100 transition-all lowercase"
+                                    className="w-full pl-12 pr-10 py-3 text-base border-2 border-gray-200 rounded-2xl focus:border-violet-500 focus:ring-4 focus:ring-violet-100 transition-all appearance-none bg-white"
                                     autoFocus={!slugInicial}
-                                />
+                                >
+                                    <option value="" disabled>Selecione a empresa</option>
+                                    {empresas.map((emp) => (
+                                        <option key={emp.slug} value={emp.slug}>
+                                            {emp.nome}
+                                        </option>
+                                    ))}
+                                </select>
+                                <div className="absolute inset-y-0 right-0 pr-4 flex items-center pointer-events-none">
+                                    <ChevronDown className="w-5 h-5 text-gray-400" />
+                                </div>
                             </div>
-                            <p className="text-xs text-gray-400 mt-1">Solicite ao administrador da sua empresa.</p>
+                            {empresas.length === 0 && (
+                                <p className="text-xs text-red-500 mt-1">
+                                    Nenhuma empresa disponível. Contate o administrador.
+                                </p>
+                            )}
                         </div>
 
                         <div>
@@ -92,6 +103,7 @@ export default function Login({ empresa_slug }) {
                                     placeholder="Digite seu código"
                                     className="w-full pl-12 pr-4 py-4 text-lg border-2 border-gray-200 rounded-2xl focus:border-violet-500 focus:ring-4 focus:ring-violet-100 transition-all text-center tracking-widest font-mono"
                                     autoFocus={!!slugInicial}
+                                    inputMode="numeric"
                                 />
                             </div>
                         </div>

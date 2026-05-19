@@ -14,7 +14,15 @@ class GarcomLoginController extends Controller
 {
     public function showLogin(Request $request)
     {
+        // Lista de empresas ativas para o select. Nao vao ser muitas em
+        // operacao normal (alguns dezenas no maximo). Expoe nomes/slugs
+        // publicamente — a tela do app garcom e publica por design.
+        $empresas = \App\Models\Empresa::where('ativa', true)
+            ->orderBy('nome')
+            ->get(['nome', 'slug']);
+
         return inertia('GarcomApp/Login', [
+            'empresas'     => $empresas,
             // Permite link direto: /app/garcom/login?empresa=bom-sabor
             // Tambem usado para "lembrar" a ultima empresa apos logout.
             'empresa_slug' => $request->query('empresa') ?? session('garcom_empresa_slug'),
