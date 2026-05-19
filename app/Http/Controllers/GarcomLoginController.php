@@ -12,31 +12,61 @@ use Illuminate\Http\Request;
 
 class GarcomLoginController extends Controller
 {
-    public function showLogin()
+    public function showLogin(Request $request)
     {
-        return inertia('GarcomApp/Login');
+        return inertia('GarcomApp/Login', [
+            // Permite link direto: /app/garcom/login?empresa=bom-sabor
+            // Tambem usado para "lembrar" a ultima empresa apos logout.
+            'empresa_slug' => $request->query('empresa') ?? session('garcom_empresa_slug'),
+        ]);
     }
 
     public function login(Request $request)
     {
         $request->validate([
-            'codigo' => 'required|string',
+            'empresa_slug' => 'required|string',
+            'codigo'       => 'required|string',
         ]);
 
-        $garcom = User::where('codigo_garcom', $request->codigo)->first();
+        // Busca a empresa pelo slug. Mensagem generica de erro tanto aqui
+        // quanto no codigo para nao vazar quais empresas existem nem quais
+        // codigos de garcom sao validos em outras empresas (multi-tenant).
+        $empresa = \App\Models\Empresa::where('slug', $request->empresa_slug)
+            ->where('ativa', true)
+            ->first();
 
-        if (! $garcom) {
-            return back()->with('error', 'Código inválido!');
+        if (! $empresa) {
+            return back()->with('error', 'Empresa ou codigo invalidos!');
         }
 
-        session(['garcom_id' => $garcom->id, 'garcom_nome' => $garcom->name]);
+        $garcom = User::where('codigo_garcom', $request->codigo)
+            ->where('empresa_id', $empresa->id)
+            ->where('is_garcom', true)
+            ->where('ativo', true)
+            ->first();
+
+        if (! $garcom) {
+            return back()->with('error', 'Empresa ou codigo invalidos!');
+        }
+
+        session([
+            'garcom_id'           => $garcom->id,
+            'garcom_nome'         => $garcom->name,
+            'garcom_empresa_id'   => $garcom->empresa_id,
+            'garcom_empresa_slug' => $empresa->slug,
+        ]);
 
         return redirect()->route('garcom.app.index');
     }
 
     public function logout()
     {
-        session()->forget(['garcom_id', 'garcom_nome']);
+        session()->forget([
+            'garcom_id',
+            'garcom_nome',
+            'garcom_empresa_id',
+            'garcom_empresa_slug',
+        ]);
 
         return redirect()->route('garcom.login');
     }

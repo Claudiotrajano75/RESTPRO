@@ -1,8 +1,18 @@
 import { Head, usePage, router } from '@inertiajs/react';
-import { useState } from 'react';
-import { UtensilsCrossed, Lock, User, ArrowRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { UtensilsCrossed, Lock, User, ArrowRight, Building2 } from 'lucide-react';
 
-export default function Login() {
+const STORAGE_KEY = 'restpro_garcom_empresa_slug';
+
+export default function Login({ empresa_slug }) {
+    // Tenta na ordem: prop vinda do servidor (?empresa= ou sessao)
+    // -> localStorage (lembra a ultima empresa nesse aparelho).
+    const slugInicial =
+        empresa_slug ||
+        (typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY) : '') ||
+        '';
+
+    const [empresa, setEmpresa] = useState(slugInicial);
     const [codigo, setCodigo] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -12,13 +22,22 @@ export default function Login() {
         setLoading(true);
         setError('');
 
-        router.post(route('garcom.login'), { codigo }, {
+        const slug = (empresa || '').trim().toLowerCase();
+
+        router.post(route('garcom.login'), {
+            empresa_slug: slug,
+            codigo: (codigo || '').trim(),
+        }, {
             onSuccess: () => {
                 setLoading(false);
+                // Memoriza a empresa nesse aparelho para o proximo login.
+                if (typeof window !== 'undefined') {
+                    window.localStorage.setItem(STORAGE_KEY, slug);
+                }
             },
-            onError: (errors) => {
+            onError: () => {
                 setLoading(false);
-                setError('Código inválido! Tente novamente.');
+                setError('Empresa ou código inválidos! Verifique com o administrador.');
             }
         });
     };
@@ -28,7 +47,6 @@ export default function Login() {
             <Head title="Login Garçom" />
 
             <div className="w-full max-w-md">
-                {/* Logo */}
                 <div className="text-center mb-8">
                     <div className="inline-flex items-center justify-center w-20 h-20 bg-white/20 rounded-3xl backdrop-blur-sm mb-4 shadow-2xl">
                         <UtensilsCrossed className="w-10 h-10 text-white" />
@@ -37,9 +55,28 @@ export default function Login() {
                     <p className="text-purple-200 mt-2">Faça login para começar</p>
                 </div>
 
-                {/* Form */}
                 <div className="bg-white rounded-3xl shadow-2xl p-8">
                     <form onSubmit={handleSubmit} className="space-y-6">
+                        <div>
+                            <label className="block text-sm font-semibold text-gray-700 mb-2">
+                                Identificação da Empresa
+                            </label>
+                            <div className="relative">
+                                <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                                    <Building2 className="w-5 h-5 text-gray-400" />
+                                </div>
+                                <input
+                                    type="text"
+                                    value={empresa}
+                                    onChange={(e) => setEmpresa(e.target.value)}
+                                    placeholder="ex: bom-sabor"
+                                    className="w-full pl-12 pr-4 py-3 text-base border-2 border-gray-200 rounded-2xl focus:border-violet-500 focus:ring-4 focus:ring-violet-100 transition-all lowercase"
+                                    autoFocus={!slugInicial}
+                                />
+                            </div>
+                            <p className="text-xs text-gray-400 mt-1">Solicite ao administrador da sua empresa.</p>
+                        </div>
+
                         <div>
                             <label className="block text-sm font-semibold text-gray-700 mb-2">
                                 Seu Código de Acesso
@@ -54,7 +91,7 @@ export default function Login() {
                                     onChange={(e) => setCodigo(e.target.value)}
                                     placeholder="Digite seu código"
                                     className="w-full pl-12 pr-4 py-4 text-lg border-2 border-gray-200 rounded-2xl focus:border-violet-500 focus:ring-4 focus:ring-violet-100 transition-all text-center tracking-widest font-mono"
-                                    autoFocus
+                                    autoFocus={!!slugInicial}
                                 />
                             </div>
                         </div>
@@ -67,7 +104,7 @@ export default function Login() {
 
                         <button
                             type="submit"
-                            disabled={loading || !codigo}
+                            disabled={loading || !codigo || !empresa}
                             className="w-full bg-gradient-to-r from-violet-500 to-purple-500 text-white font-bold py-4 rounded-2xl hover:from-violet-600 hover:to-purple-600 transition-all shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                         >
                             {loading ? (

@@ -16,6 +16,56 @@ use Illuminate\Http\Request;
 class GarcomAppController extends Controller
 {
     public function __construct(private ImpressaoService $impressao) {}
+
+    /**
+     * Retorna o id do garcom autenticado na sessao, ou null.
+     */
+    private function garcomId(): ?string
+    {
+        return session('garcom_id');
+    }
+
+    /**
+     * Retorna o empresa_id do garcom logado na sessao. Usado para validar
+     * que o garcom so opera em recursos da propria empresa, mesmo em rotas
+     * publicas (sem auth web). Defesa critica de multi-tenancy.
+     */
+    private function garcomEmpresaId(): ?string
+    {
+        $sessionEmpresa = session('garcom_empresa_id');
+        if ($sessionEmpresa) {
+            return (string) $sessionEmpresa;
+        }
+
+        // Fallback para sessoes antigas (anteriores ao fix do login):
+        // resolve pelo proprio user.
+        $garcomId = $this->garcomId();
+        if (! $garcomId) {
+            return null;
+        }
+
+        return optional(\App\Models\User::find($garcomId))->empresa_id;
+    }
+
+    /**
+     * Aborta com 403 se o recurso nao pertence a empresa do garcom logado.
+     */
+    private function garantirMesmaEmpresa($recurso): void
+    {
+        if (! $recurso || ! property_exists($recurso, 'empresa_id') && ! isset($recurso->empresa_id)) {
+            return;
+        }
+
+        $empresaGarcom = $this->garcomEmpresaId();
+        if (! $empresaGarcom) {
+            abort(403, 'Sessao do garcom invalida.');
+        }
+
+        if ((string) $recurso->empresa_id !== (string) $empresaGarcom) {
+            abort(403, 'Recurso de outra empresa.');
+        }
+    }
+
     public function adicionarItem(Request $request, Pedido $pedido)
     {
         if (!Caixa::hasCaixaAberto()) {
@@ -27,6 +77,8 @@ class GarcomAppController extends Controller
         if (! $garcomId) {
             return back()->with('error', 'Você precisa estar logado!');
         }
+
+        $this->garantirMesmaEmpresa($pedido);
 
         if (! $pedido->garcom_id) {
             $pedido->update(['garcom_id' => $garcomId]);
@@ -129,6 +181,8 @@ class GarcomAppController extends Controller
             return back()->with('error', 'Você precisa estar logado!');
         }
 
+        $this->garantirMesmaEmpresa($item);
+
         $pedido = $item->pedido;
         $mesa = $pedido->mesa;
 
@@ -167,6 +221,8 @@ class GarcomAppController extends Controller
         if (! $garcomId) {
             return back()->with('error', 'Você precisa estar logado!');
         }
+
+        $this->garantirMesmaEmpresa($pedido);
 
         $mesa = $pedido->mesa;
 
@@ -229,6 +285,8 @@ class GarcomAppController extends Controller
             return back()->with('error', 'Você precisa estar logado!');
         }
 
+        $this->garantirMesmaEmpresa($mesa);
+
         $request->validate([
             'comanda_nome' => 'nullable|string|max:100',
         ]);
@@ -277,6 +335,8 @@ class GarcomAppController extends Controller
             \Illuminate\Support\Facades\Log::warning('abrirMesa: garcom_id NÃO encontrado na sessão');
             return redirect()->route('garcom.login');
         }
+
+        $this->garantirMesmaEmpresa($mesa);
 
         $request->validate([
             'comanda_nome' => 'nullable|string|max:100',
