@@ -10,10 +10,20 @@
         <meta name="theme-color" content="#2563eb" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <meta name="apple-mobile-web-app-title" content="RestPro" />
-        
-        <link rel="manifest" href="/manifest.json" />
-        <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
+        @if(request()->is('app/garcom*'))
+            <link rel="manifest" href="/manifest-garcom.json" />
+            <meta name="apple-mobile-web-app-title" content="App Garçom" />
+            <link rel="apple-touch-icon" href="/icons/garcom-icon-192x192.png" />
+        @elseif(request()->is('cardapio/*'))
+            <link rel="manifest" href="/manifest-cardapio.json" />
+            <meta name="apple-mobile-web-app-title" content="Cardápio" />
+            <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
+            <meta name="mobile-web-app-capable" content="yes" />
+        @else
+            <link rel="manifest" href="/manifest.json" />
+            <meta name="apple-mobile-web-app-title" content="RestPro" />
+            <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
+        @endif
 
         <!-- Fonts -->
         <link rel="preconnect" href="https://fonts.bunny.net">
@@ -22,7 +32,7 @@
         <!-- Scripts -->
         @routes
         @viteReactRefresh
-        @vite(['resources/js/app.jsx', "resources/js/Pages/{$page['component']}.jsx"])
+        @vite(['resources/js/app.jsx'])
         @inertiaHead
     </head>
     <body class="font-sans antialiased">
