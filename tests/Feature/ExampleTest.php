@@ -2,15 +2,17 @@
 
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
+    use RefreshDatabase;
+
     /**
-     * A basic test example.
+     * Smoke test: a tela inicial responde para um visitante anonimo.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_pagina_inicial_responde_com_sucesso(): void
     {
         $response = $this->get('/');
 

@@ -2,12 +2,16 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Caixa extends Model
 {
+    use Tenantable, HasFactory;
+
     protected $table = 'caixas';
 
     public $timestamps = false;
@@ -36,6 +40,7 @@ class Caixa extends Model
         'descontos',
         'cancelamentos',
         'retiradas',
+        'empresa_id',
     ];
 
     protected $casts = [
@@ -116,14 +121,14 @@ class Caixa extends Model
     public function adicionarEntrada(float $valor): void
     {
         $this->entradas += $valor;
-        $this->saldo_final = $this->saldo_inicial + $this->entradas - $this->saidas;
+        $this->saldo_final = $this->calcularSaldoEsperado();
         $this->save();
     }
 
     public function adicionarSaida(float $valor, ?string $motivo = null): void
     {
         $this->saidas += $valor;
-        $this->saldo_final = $this->saldo_inicial + $this->entradas - $this->saidas;
+        $this->saldo_final = $this->calcularSaldoEsperado();
         if ($motivo) {
             $this->observacoes = ($this->observacoes ? $this->observacoes."\n" : "").$motivo;
         }
@@ -284,7 +289,7 @@ class Caixa extends Model
             'user_id' => $userId,
         ]);
 
-        $this->saldo_final = $this->saldo_inicial + $this->entradas - $this->saidas;
+        $this->saldo_final = $this->calcularSaldoEsperado();
         $this->save();
     }
 }
