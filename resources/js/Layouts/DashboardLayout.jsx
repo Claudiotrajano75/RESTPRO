@@ -25,7 +25,19 @@ export default function DashboardLayout({ user, header, children }) {
 
     useEffect(() => {
         if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/service-worker.js');
+            // Em dev (localhost / 127.0.0.1 em HTTP) o service worker
+            // costuma servir HTML stale e dispara erro 419 no login depois
+            // que a sessao expira. Em dev, removemos qualquer SW registrado
+            // anteriormente. Em producao, registramos normalmente.
+            const isDev = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+            if (isDev) {
+                navigator.serviceWorker.getRegistrations().then((regs) => {
+                    regs.forEach((reg) => reg.unregister());
+                });
+            } else {
+                navigator.serviceWorker.register('/service-worker.js');
+            }
         }
 
         window.addEventListener('beforeinstallprompt', (e) => {
