@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class FichaTecnica extends Model
 {
-    use HasUuids;
+    use Tenantable, HasUuids;
 
     protected $table = 'ficha_tecnicas';
 
@@ -16,6 +17,7 @@ class FichaTecnica extends Model
         'produto_id',
         'ingrediente_id',
         'quantidade',
+        'empresa_id',
     ];
 
     protected $casts = [

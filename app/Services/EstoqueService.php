@@ -118,6 +118,7 @@ class EstoqueService
                     'motivo' => 'Venda - Pedido Mesa (Estoque Negativo Permitido)',
                     'usuario_id' => $usuarioId,
                     'pedido_id' => $pedido->id,
+                    'empresa_id' => $pedido->empresa_id,
                 ]);
 
                 $itensBaixados[] = [

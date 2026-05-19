@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class MovimentacaoEstoque extends Model
 {
-    use HasUuids;
+    use Tenantable, HasUuids;
 
     protected $table = 'movimentacoes_estoque';
 
@@ -19,6 +20,7 @@ class MovimentacaoEstoque extends Model
         'motivo',
         'usuario_id',
         'pedido_id',
+        'empresa_id',
     ];
 
     protected $casts = [

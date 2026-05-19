@@ -101,6 +101,7 @@ class BalcaoController extends Controller
 
         Pagamento::create([
             'pedido_id'      => $pedido->id,
+            'empresa_id'     => $pedido->empresa_id,
             'valor'          => $total,
             'valor_recebido' => $valorRecebido,
             'troco'          => $troco,

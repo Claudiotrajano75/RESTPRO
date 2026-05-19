@@ -94,6 +94,7 @@ class FechamentoController extends Controller
             // Criar pagamento
             $pagamento = Pagamento::create([
                 'pedido_id'      => $pedido->id,
+                'empresa_id'     => $pedido->empresa_id,
                 'atendimento_id' => $atendimento?->id,
                 'valor'          => $valorPago,
                 'valor_recebido' => (float) ($request->valor_recebido ?? $valorPago),

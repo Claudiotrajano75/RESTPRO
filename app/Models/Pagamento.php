@@ -2,24 +2,30 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Pagamento extends Model
 {
-    use HasFactory, \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use Tenantable, HasFactory, \Illuminate\Database\Eloquent\Concerns\HasUuids;
 
     protected $fillable = [
         'pedido_id',
         'atendimento_id',
         'valor',
+        'valor_recebido',
+        'troco',
         'forma_pagamento',
         'status',
         'observacoes',
+        'empresa_id',
     ];
 
     protected $casts = [
-        'valor' => 'decimal:2',
+        'valor'          => 'decimal:2',
+        'valor_recebido' => 'decimal:2',
+        'troco'          => 'decimal:2',
     ];
 
     public function pedido()
