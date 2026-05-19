@@ -1,14 +1,51 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import { FileText, Armchair, AlertTriangle, Package, ChefHat, ArrowUpDown, Smartphone, Users, Flame, Wine, RefreshCw, TrendingUp, DollarSign, Clock, ShoppingBag } from 'lucide-react';
 
 export default function Dashboard({ auth, stats, alertasEstoque }) {
+    const { props } = usePage();
+    const { empresa } = props;
     const [loading, setLoading] = useState(false);
 
     const atualizarDados = () => {
         setLoading(true);
         router.reload({ onFinish: () => setLoading(false) });
+    };
+
+    /**
+     * Abre um painel (KDS, App Garçom, etc.) em uma janela popup separada
+     * — sem barra de endereço, sem barra de abas — mantendo o `name` para
+     * que cliques repetidos foquem na janela existente em vez de abrir
+     * uma nova. Mantém o `target="_blank"` como fallback para casos em
+     * que o popup é bloqueado.
+     */
+    const abrirEmJanela = (event, url, nome, opcoes = {}) => {
+        const largura = opcoes.largura ?? Math.min(window.screen.availWidth, 1280);
+        const altura = opcoes.altura ?? Math.min(window.screen.availHeight, 900);
+        const left = Math.max(0, Math.round((window.screen.availWidth - largura) / 2));
+        const top = Math.max(0, Math.round((window.screen.availHeight - altura) / 2));
+
+        const features = [
+            `width=${largura}`,
+            `height=${altura}`,
+            `left=${left}`,
+            `top=${top}`,
+            'menubar=no',
+            'toolbar=no',
+            'location=no',
+            'status=no',
+            'resizable=yes',
+            'scrollbars=yes',
+        ].join(',');
+
+        const janela = window.open(url, nome, features);
+        if (janela) {
+            janela.focus();
+            event.preventDefault();
+        }
+        // Se o navegador bloqueou o popup, deixa o navegador seguir com
+        // o target="_blank" do <a> e abrir uma aba normal.
     };
     return (
         <DashboardLayout
@@ -131,6 +168,7 @@ export default function Dashboard({ auth, stats, alertasEstoque }) {
                         href={route('garcom.login')}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => abrirEmJanela(e, route('garcom.login'), 'app-garcom', { largura: 480, altura: 900 })}
                         className="bg-gradient-to-r from-violet-500 to-violet-600 text-white rounded-xl p-4 hover:from-violet-600 hover:to-violet-700 transition-all shadow-sm hover:shadow-md group cursor-pointer"
                     >
                         <div className="flex items-center gap-3">
@@ -148,6 +186,7 @@ export default function Dashboard({ auth, stats, alertasEstoque }) {
                         href={route('garcom.index')}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => abrirEmJanela(e, route('garcom.index'), 'painel-garcom')}
                         className="bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-xl p-4 hover:from-amber-600 hover:to-amber-700 transition-all shadow-sm hover:shadow-md group cursor-pointer"
                     >
                         <div className="flex items-center gap-3">
@@ -165,6 +204,7 @@ export default function Dashboard({ auth, stats, alertasEstoque }) {
                         href={route('cozinha.index')}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => abrirEmJanela(e, route('cozinha.index'), 'kds-cozinha')}
                         className="bg-gradient-to-r from-red-500 to-red-600 text-white rounded-xl p-4 hover:from-red-600 hover:to-red-700 transition-all shadow-sm hover:shadow-md group cursor-pointer"
                     >
                         <div className="flex items-center gap-3">
@@ -182,6 +222,7 @@ export default function Dashboard({ auth, stats, alertasEstoque }) {
                         href={route('bar.index')}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => abrirEmJanela(e, route('bar.index'), 'kds-bar')}
                         className="bg-gradient-to-r from-cyan-500 to-cyan-600 text-white rounded-xl p-4 hover:from-cyan-600 hover:to-cyan-700 transition-all shadow-sm hover:shadow-md group cursor-pointer"
                     >
                         <div className="flex items-center gap-3">
@@ -249,7 +290,7 @@ export default function Dashboard({ auth, stats, alertasEstoque }) {
 
             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                 <div className="p-6 text-gray-900">
-                    <h3 className="text-lg font-medium mb-4">Bem-vindo(a) ao RestPro, {auth.user?.name}!</h3>
+                    <h3 className="text-lg font-medium mb-4">Bem-vindo(a) ao {empresa?.nome || 'RestPro'}, {auth.user?.name}!</h3>
                     <p className="text-gray-500">Use a barra lateral para navegar pelos menus do sistema e gerenciar seu restaurante de forma profissional.</p>
                 </div>
             </div>
