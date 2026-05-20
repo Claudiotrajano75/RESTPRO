@@ -8,19 +8,14 @@ if (csrfMeta) {
     window.axios.defaults.headers.common['X-CSRF-TOKEN'] = csrfMeta.content;
 }
 
-// ─── Service Worker em DEV ────────────────────────────────────────────
-// Em localhost / 127.0.0.1 sobre HTTP, o SW costuma servir HTML stale
-// e dispara erro 419 (Pagina Expirada) no primeiro acesso depois que a
-// sessao expira. Forcamos o unregister em dev para nao haver SW velho
-// segurando o HTML cacheado com token CSRF antigo. Em producao o SW e
-// registrado pelo DashboardLayout.
+// ─── Service Worker ───────────────────────────────────────────────────
+// Forca o update do SW em qualquer host para que o service-worker.js
+// atual (que se auto-desregistra) substitua versoes antigas que
+// cacheavam HTML com token CSRF velho (causa do 419).
 if ('serviceWorker' in navigator) {
-    const isDev = ['localhost', '127.0.0.1'].includes(window.location.hostname);
-    if (isDev) {
-        navigator.serviceWorker.getRegistrations().then((regs) => {
-            regs.forEach((reg) => reg.unregister());
-        });
-    }
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((reg) => reg.update());
+    });
 }
 
 // ─── Laravel Echo + Reverb ────────────────────────────────────────────
