@@ -241,6 +241,16 @@ Route::middleware('auth')->group(function () {
     // API Dashboard em tempo real
     Route::get('/api/dashboard/vendas-hoje', [DashboardController::class, 'vendasHoje']);
 
+    // Keep-alive da sessao: o frontend faz ping a cada 30min para manter
+    // a sessao viva e o token CSRF fresco enquanto a aba estiver aberta.
+    // Devolve apenas o token novo para o caller, sem afetar a sessao.
+    Route::get('/api/keep-alive', function () {
+        return response()->json([
+            'ok' => true,
+            'csrf_token' => csrf_token(),
+        ]);
+    })->name('api.keep-alive');
+
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');

@@ -8,6 +8,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Session\TokenMismatchException;
 use Inertia\Inertia;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -37,6 +38,32 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Sessao expirada / token CSRF nao bate. Em vez de mostrar a tela
+        // generica "419 Pagina Expirada", redirecionamos suavemente para o
+        // login com mensagem amigavel, e em casos Inertia recarregamos a
+        // pagina (transparente).
+        $exceptions->render(function (TokenMismatchException $e, Request $request) {
+            $msg = 'Sua sessao expirou. Faca login novamente.';
+
+            if ($request->inertia()) {
+                // Devolve um 409 Conflict que o Inertia interpreta como
+                // "recarregue a pagina", e o usuario cai no /login se nao
+                // estiver mais autenticado.
+                return back()->with('error', $msg)->setStatusCode(409);
+            }
+
+            if ($request->wantsJson()) {
+                return response()->json(['message' => $msg], 419);
+            }
+
+            // Request normal (form submit tradicional)
+            if (auth()->check()) {
+                return redirect()->back()->with('error', $msg);
+            }
+
+            return redirect()->route('login')->with('error', $msg);
+        });
+
         $exceptions->render(function (NotFoundHttpException $e, Request $request) {
             $previous = $e->getPrevious();
 
