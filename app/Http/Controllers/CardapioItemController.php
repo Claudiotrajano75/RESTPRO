@@ -32,8 +32,7 @@ class CardapioItemController extends Controller
             'preco' => 'required|numeric|min:0.01',
             'custo' => 'nullable|numeric|min:0',
             'categoria' => 'required|string|max:100',
-            'setor' => 'nullable|in:cozinha,bar',
-            'setor_impressao' => 'nullable|string|max:100',
+            'setor' => 'nullable|string|max:100',
             'imagem' => 'nullable|mimes:jpeg,png,jpg,gif,webp|max:2048',
             'tipo' => 'nullable|in:normal,combo',
             'itens_combo' => 'nullable|array',
@@ -54,7 +53,7 @@ class CardapioItemController extends Controller
         }
 
         if (empty($validated['setor'])) {
-            $validated['setor'] = 'cozinha';
+            $validated['setor'] = 'Cozinha';
         }
 
         if (empty($validated['tipo'])) {
@@ -78,8 +77,7 @@ class CardapioItemController extends Controller
             'preco' => 'required|numeric|min:0.01',
             'custo' => 'nullable|numeric|min:0',
             'categoria' => 'required|string|max:100',
-            'setor' => 'nullable|in:cozinha,bar',
-            'setor_impressao' => 'nullable|string|max:100',
+            'setor' => 'nullable|string|max:100',
             'imagem' => 'nullable|mimes:jpeg,png,jpg,gif,webp|max:2048',
             'tipo' => 'nullable|in:normal,combo',
             'itens_combo' => 'nullable|array',

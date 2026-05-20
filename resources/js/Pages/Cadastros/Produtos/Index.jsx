@@ -26,8 +26,7 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
         preco: '',
         custo: '',
         categoria: '',
-        setor: 'cozinha',
-        setor_impressao: '',
+        setor: 'Cozinha',
         imagem: null,
         tipo: 'normal',
         itens_combo: []
@@ -54,8 +53,7 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                 preco: item.preco,
                 custo: item.custo || '',
                 categoria: item.categoria?.nome || item.categoria || '',
-                setor: item.setor || 'cozinha',
-                setor_impressao: item.setor_impressao || '',
+                setor: item.setor || 'Cozinha',
                 imagem: null,
                 tipo: item.tipo || 'normal',
                 itens_combo: item.itens_combo || []
@@ -69,8 +67,7 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                 preco: '',
                 custo: '',
                 categoria: categorias[0]?.nome || '',
-                setor: 'cozinha',
-                setor_impressao: setores?.[0]?.nome || '',
+                setor: setores?.[0]?.nome || 'Cozinha',
                 imagem: null,
                 tipo: 'normal',
                 itens_combo: []
@@ -109,9 +106,6 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
         formDataToSend.append('categoria', formData.categoria);
         formDataToSend.append('setor', formData.setor);
         formDataToSend.append('tipo', formData.tipo);
-        if (formData.setor_impressao) {
-            formDataToSend.append('setor_impressao', formData.setor_impressao);
-        }
         if (formData.imagem) {
             formDataToSend.append('imagem', formData.imagem);
         }
@@ -515,34 +509,24 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                                     </div>
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Setor</label>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
+                                        <Printer className="w-4 h-4" /> Setor
+                                    </label>
                                     <select
                                         value={formData.setor}
                                         onChange={(e) => setFormData({ ...formData, setor: e.target.value })}
                                         className="w-full border border-gray-300 rounded-lg shadow-sm focus:border-cobalt-500 focus:ring-cobalt-500 px-3 py-2"
                                     >
-                                        <option value="cozinha">Cozinha</option>
-                                        <option value="bar">Bar</option>
-                                    </select>
-                                    <p className="text-xs text-gray-500 mt-1">Define para qual setor o pedido será enviado</p>
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
-                                        <Printer className="w-4 h-4" /> Setor de Impressão
-                                    </label>
-                                    <select
-                                        value={formData.setor_impressao}
-                                        onChange={(e) => setFormData({ ...formData, setor_impressao: e.target.value })}
-                                        className="w-full border border-gray-300 rounded-lg shadow-sm focus:border-cobalt-500 focus:ring-cobalt-500 px-3 py-2"
-                                    >
-                                        <option value="">Padrão (mesmo do setor)</option>
+                                        <option value="">Selecione...</option>
                                         {setores?.map(setor => (
                                             <option key={setor.id} value={setor.nome}>
                                                 {setor.nome}
                                             </option>
                                         ))}
                                     </select>
-                                    <p className="text-xs text-gray-500 mt-1">Onde esta comanda será impressa</p>
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Define para qual setor o pedido será enviado e onde a comanda será impressa.
+                                    </p>
                                 </div>
                             </div>
                             <div className="px-6 py-4 bg-gray-50 flex justify-end gap-3 rounded-b-xl border-t border-gray-100">

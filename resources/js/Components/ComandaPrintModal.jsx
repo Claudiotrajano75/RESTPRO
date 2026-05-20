@@ -5,16 +5,19 @@ export default function ComandaPrintModal({ isOpen, onClose, pedido, mesa }) {
 
     const agruparPorSetor = () => {
         const grupos = {};
-        
+
         pedido.itens?.forEach(item => {
-            const setorImpressao = item.item?.setor_impressao || item.item?.setor || 'Cozinha';
-            
-            if (!grupos[setorImpressao]) {
-                grupos[setorImpressao] = [];
+            // Setor unificado: usa item.item.setor (tabela cardapio_itens) ou
+            // o setor gravado no proprio pedido_item como fallback. O campo
+            // setor_impressao foi removido — agora ha um unico campo setor.
+            const setor = item.item?.setor || item.setor || 'Cozinha';
+
+            if (!grupos[setor]) {
+                grupos[setor] = [];
             }
-            grupos[setorImpressao].push(item);
+            grupos[setor].push(item);
         });
-        
+
         return grupos;
     };
 
@@ -42,36 +45,167 @@ export default function ComandaPrintModal({ isOpen, onClose, pedido, mesa }) {
     };
 
     const handleImprimir = (setor) => {
-        const printContent = document.getElementById(`comanda-${setor.replace(/\s+/g, '-')}`);
-        if (printContent) {
-            const printWindow = window.open('', '_blank');
-            printWindow.document.write(`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <meta charset="UTF-8">
-                    <title>Comanda - ${setor}</title>
-                    <style>
-                        @page { size: 80mm auto; margin: 0; }
-                        body { font-family: 'Courier New', monospace; font-size: 12px; width: 80mm; padding: 3mm; background: #fff; }
-                        .header { text-align: center; padding: 2mm 0; border-bottom: 1px dashed #000; margin-bottom: 2mm; }
-                        .restaurante { font-size: 14px; font-weight: bold; }
-                        .mesa { font-size: 18px; font-weight: bold; margin: 2mm 0; }
-                        .setor-box { font-size: 14px; font-weight: bold; border: 1px solid #000; padding: 2mm; margin: 2mm 0; text-align: center; }
-                        .item { margin: 3mm 0; padding: 2mm; border-bottom: 1px dotted #666; }
-                        .item-qtd { font-size: 16px; font-weight: bold; }
-                        .item-nome { font-size: 12px; font-weight: bold; }
-                        .item-obs { font-size: 11px; font-weight: bold; background: #eee; padding: 1mm 2mm; margin-top: 1mm; }
-                        .footer { text-align: center; padding: 2mm 0; border-top: 1px dashed #000; margin-top: 2mm; }
-                        .pedido-id { font-size: 11px; font-weight: bold; }
-                    </style>
-                </head>
-                <body>${printContent.innerHTML}</body>
-                </html>
-            `);
-            printWindow.document.close();
-            setTimeout(() => { printWindow.print(); printWindow.close(); }, 250);
-        }
+        const itensSetor = grupos[setor] || [];
+        const printWindow = window.open('', '_blank');
+        
+        let itensHtml = '';
+        itensSetor.forEach(item => {
+            let obsHtml = '';
+            if (item.observacoes) {
+                obsHtml = `
+                    <div class="obs-container">
+                        <span class="obs-icon">↳</span>
+                        <span class="obs-text"><strong>OBS:</strong> ${item.observacoes}</span>
+                    </div>
+                `;
+            }
+            
+            itensHtml += `
+                <div class="item">
+                    <div class="item-header">
+                        <div class="item-qtd">[ ${item.quantidade}x ]</div>
+                        <div class="item-nome">${item.item?.nome}</div>
+                    </div>
+                    ${obsHtml}
+                </div>
+            `;
+        });
+
+        printWindow.document.write(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <title>Comanda - ${setor}</title>
+                <style>
+                    @page { size: 80mm auto; margin: 0; }
+                    * { box-sizing: border-box; margin: 0; padding: 0; }
+                    body { 
+                        font-family: 'Courier New', Courier, monospace; 
+                        width: 80mm; 
+                        padding: 5mm; 
+                        background: #fff; 
+                        color: #000;
+                        line-height: 1.2;
+                    }
+                    /* Cabeçalho */
+                    .setor-header {
+                        background: #000;
+                        color: #fff;
+                        text-align: center;
+                        font-size: 20px;
+                        font-weight: bold;
+                        padding: 8px 0;
+                        text-transform: uppercase;
+                        margin-bottom: 5px;
+                        border-radius: 4px;
+                        -webkit-print-color-adjust: exact;
+                        print-color-adjust: exact;
+                    }
+                    .restaurante-nome {
+                        text-align: center;
+                        font-size: 14px;
+                        font-weight: bold;
+                        margin-bottom: 5px;
+                    }
+                    .divisor {
+                        border-top: 2px dashed #000;
+                        margin: 10px 0;
+                    }
+                    /* Info do Pedido */
+                    .info-box {
+                        text-align: center;
+                        margin-bottom: 10px;
+                    }
+                    .mesa-destaque {
+                        font-size: 24px;
+                        font-weight: bold;
+                        margin-bottom: 3px;
+                    }
+                    .data-hora, .garcom {
+                        font-size: 13px;
+                    }
+                    
+                    /* Itens */
+                    .itens-container {
+                        margin-top: 10px;
+                    }
+                    .item {
+                        margin-bottom: 15px;
+                    }
+                    .item-header {
+                        display: flex;
+                        align-items: flex-start;
+                        gap: 10px;
+                    }
+                    .item-qtd {
+                        font-size: 20px;
+                        font-weight: bold;
+                        white-space: nowrap;
+                    }
+                    .item-nome {
+                        font-size: 18px;
+                        font-weight: bold;
+                        padding-top: 2px;
+                    }
+                    .obs-container {
+                        display: flex;
+                        gap: 6px;
+                        margin-top: 4px;
+                        padding-left: 20px;
+                    }
+                    .obs-icon {
+                        font-size: 16px;
+                        font-weight: bold;
+                    }
+                    .obs-text {
+                        font-size: 15px;
+                        font-weight: normal;
+                        font-style: italic;
+                    }
+                    
+                    /* Rodapé */
+                    .footer {
+                        text-align: center;
+                        margin-top: 15px;
+                        font-size: 12px;
+                        padding-bottom: 15mm; /* Margem extra para a guilhotina não cortar o texto */
+                    }
+                    .pedido-id {
+                        font-weight: bold;
+                        font-size: 14px;
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="setor-header">${setor}</div>
+                <div class="restaurante-nome">RESTPRO</div>
+                
+                <div class="divisor"></div>
+                
+                <div class="info-box">
+                    <div class="mesa-destaque">MESA ${mesa?.numero_mesa || 'BALCÃO'}</div>
+                    <div class="garcom">Op/Garçom: ${pedido?.garcom?.name || 'Balcão'}</div>
+                    <div class="data-hora">Impresso: ${dataFormatada} às ${horaFormatada}</div>
+                </div>
+
+                <div class="divisor"></div>
+
+                <div class="itens-container">
+                    ${itensHtml}
+                </div>
+
+                <div class="divisor"></div>
+
+                <div class="footer">
+                    <div class="pedido-id">Pedido #${String(pedido?.id).slice(-6).toUpperCase()}</div>
+                    <div>*** Fim da Impressão ***</div>
+                </div>
+            </body>
+            </html>
+        `);
+        printWindow.document.close();
+        setTimeout(() => { printWindow.print(); printWindow.close(); }, 500);
     };
 
     const handleImprimirTodas = () => {

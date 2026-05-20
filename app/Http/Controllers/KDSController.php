@@ -9,66 +9,59 @@ use Illuminate\Http\Request;
 
 class KDSController extends Controller
 {
+    /**
+     * KDS Cozinha mostra itens cujo setor seja "Cozinha" (case-insensitive).
+     * Aceita produtos antigos com 'cozinha' (lowercase) e novos com qualquer
+     * capitalizacao.
+     */
     public function cozinha(Request $request)
     {
-        $pedidos = Pedido::whereIn('status', ['pendente', 'em_preparo'])
-            ->with(['mesa', 'itens' => function ($query) {
-                $query->where('setor', 'cozinha')
-                    ->whereIn('status_kds', ['pendente', 'em_preparo'])
-                    ->with('item');
-            }])
-            ->whereHas('itens', function ($query) {
-                $query->where('setor', 'cozinha')
-                    ->whereIn('status_kds', ['pendente', 'em_preparo']);
-            })
-            ->orderBy('created_at', 'asc')
-            ->get();
-
-        $stats = [
-            'pendentes' => PedidoItem::where('setor', 'cozinha')->where('status_kds', 'pendente')->count(),
-            'em_preparo' => PedidoItem::where('setor', 'cozinha')->where('status_kds', 'em_preparo')->count(),
-            'prontos' => PedidoItem::where('setor', 'cozinha')->where('status_kds', 'pronto')
-                ->whereDate('pronto_em', now())->count(),
-        ];
-
-        return inertia('KDS/Cozinha', [
-            'pedidos' => $pedidos,
-            'stats' => $stats,
-        ]);
+        return $this->renderKds('Cozinha', 'KDS/Cozinha');
     }
 
+    /**
+     * KDS Bar.
+     */
     public function bar(Request $request)
     {
+        return $this->renderKds('Bar', 'KDS/Bar');
+    }
+
+    private function renderKds(string $setor, string $view)
+    {
         $pedidos = Pedido::whereIn('status', ['pendente', 'em_preparo'])
-            ->with(['mesa', 'itens' => function ($query) {
-                $query->where('setor', 'bar')
+            ->with(['mesa', 'itens' => function ($query) use ($setor) {
+                $query->whereRaw('LOWER(setor) = ?', [strtolower($setor)])
                     ->whereIn('status_kds', ['pendente', 'em_preparo'])
                     ->with('item');
             }])
-            ->whereHas('itens', function ($query) {
-                $query->where('setor', 'bar')
+            ->whereHas('itens', function ($query) use ($setor) {
+                $query->whereRaw('LOWER(setor) = ?', [strtolower($setor)])
                     ->whereIn('status_kds', ['pendente', 'em_preparo']);
             })
             ->orderBy('created_at', 'asc')
             ->get();
 
         $stats = [
-            'pendentes' => PedidoItem::where('setor', 'bar')->where('status_kds', 'pendente')->count(),
-            'em_preparo' => PedidoItem::where('setor', 'bar')->where('status_kds', 'em_preparo')->count(),
-            'prontos' => PedidoItem::where('setor', 'bar')->where('status_kds', 'pronto')
+            'pendentes'  => PedidoItem::whereRaw('LOWER(setor) = ?', [strtolower($setor)])
+                ->where('status_kds', 'pendente')->count(),
+            'em_preparo' => PedidoItem::whereRaw('LOWER(setor) = ?', [strtolower($setor)])
+                ->where('status_kds', 'em_preparo')->count(),
+            'prontos'    => PedidoItem::whereRaw('LOWER(setor) = ?', [strtolower($setor)])
+                ->where('status_kds', 'pronto')
                 ->whereDate('pronto_em', now())->count(),
         ];
 
-        return inertia('KDS/Bar', [
+        return inertia($view, [
             'pedidos' => $pedidos,
-            'stats' => $stats,
+            'stats'   => $stats,
         ]);
     }
 
     public function iniciarItem(PedidoItem $item)
     {
         $item->update([
-            'status_kds' => 'em_preparo',
+            'status_kds'  => 'em_preparo',
             'iniciado_em' => now(),
         ]);
 
@@ -81,7 +74,7 @@ class KDSController extends Controller
     {
         $item->update([
             'status_kds' => 'pronto',
-            'pronto_em' => now(),
+            'pronto_em'  => now(),
         ]);
 
         broadcast(new PedidoItemAtualizadoEvent($item->pedido, $item, 'pronto'));
@@ -92,17 +85,19 @@ class KDSController extends Controller
     public function atualizar(Request $request)
     {
         $request->validate([
-            'setor' => 'required|in:cozinha,bar',
+            'setor' => 'required|string|max:100',
         ]);
 
+        $setor = $request->setor;
+
         $pedidos = Pedido::whereIn('status', ['pendente', 'em_preparo'])
-            ->with(['mesa', 'itens' => function ($query) use ($request) {
-                $query->where('setor', $request->setor)
+            ->with(['mesa', 'itens' => function ($query) use ($setor) {
+                $query->whereRaw('LOWER(setor) = ?', [strtolower($setor)])
                     ->whereIn('status_kds', ['pendente', 'em_preparo'])
                     ->with('item');
             }])
-            ->whereHas('itens', function ($query) use ($request) {
-                $query->where('setor', $request->setor)
+            ->whereHas('itens', function ($query) use ($setor) {
+                $query->whereRaw('LOWER(setor) = ?', [strtolower($setor)])
                     ->whereIn('status_kds', ['pendente', 'em_preparo']);
             })
             ->orderBy('created_at', 'asc')

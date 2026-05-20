@@ -1,7 +1,7 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
-import { Head, router } from '@inertiajs/react';
-import { useState } from 'react';
-import { Settings, Plus, Edit2, Trash2, X, Printer, Check, Circle } from 'lucide-react';
+import { Head, router, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
+import { Settings, Plus, Edit2, Trash2, X, Printer, Check, Circle, AlertCircle } from 'lucide-react';
 
 const CORES_PREENCHIDAS = [
     '#EF4444', '#F59E0B', '#10B981', '#3B82F6', '#8B5CF6', 
@@ -9,8 +9,10 @@ const CORES_PREENCHIDAS = [
 ];
 
 export default function SetoresIndex({ auth, setores }) {
+    const { errors, flash } = usePage().props;
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingSetor, setEditingSetor] = useState(null);
+    const [toast, setToast] = useState(null);
     const [formData, setFormData] = useState({
         nome: '',
         cor: '#3B82F6',
@@ -18,6 +20,17 @@ export default function SetoresIndex({ auth, setores }) {
         ordem: 0,
         ativo: true,
     });
+
+    // Toast de sucesso/erro vindo do backend (flash)
+    useEffect(() => {
+        if (flash?.success) {
+            setToast({ type: 'success', text: flash.success });
+            setTimeout(() => setToast(null), 3500);
+        } else if (flash?.error) {
+            setToast({ type: 'error', text: flash.error });
+            setTimeout(() => setToast(null), 5000);
+        }
+    }, [flash]);
 
     const openModal = (setor = null) => {
         if (setor) {
@@ -93,6 +106,19 @@ export default function SetoresIndex({ auth, setores }) {
             }
         >
             <Head title="Setores - Cadastros" />
+
+            {/* Toast de feedback (sucesso/erro do backend) */}
+            {toast && (
+                <div className={`fixed top-4 right-4 z-[200] px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 max-w-sm animate-in slide-in-from-right ${
+                    toast.type === 'success' ? 'bg-green-600 text-white' : 'bg-red-600 text-white'
+                }`}>
+                    {toast.type === 'success' ? <Check className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+                    <span className="text-sm font-medium flex-1">{toast.text}</span>
+                    <button onClick={() => setToast(null)} className="hover:bg-white/20 rounded p-1">
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
+            )}
 
             <div className="space-y-6">
                 <div className="bg-gradient-to-r from-indigo-500 to-indigo-600 rounded-xl p-6 text-white shadow-sm">
@@ -231,8 +257,13 @@ export default function SetoresIndex({ auth, setores }) {
                                     onChange={(e) => setFormData({ ...formData, nome: e.target.value })}
                                     placeholder="Ex: Cozinha, Bar, Pizzaria"
                                     required
-                                    className="w-full border border-gray-300 rounded-lg shadow-sm focus:border-indigo-500 focus:ring-indigo-500 px-3 py-2"
+                                    className={`w-full border rounded-lg shadow-sm focus:ring-indigo-500 px-3 py-2 ${errors?.nome ? 'border-red-400 focus:border-red-500' : 'border-gray-300 focus:border-indigo-500'}`}
                                 />
+                                {errors?.nome && (
+                                    <p className="text-xs text-red-600 mt-1 flex items-center gap-1">
+                                        <AlertCircle className="w-3 h-3" /> {errors.nome}
+                                    </p>
+                                )}
                             </div>
 
                             <div>
