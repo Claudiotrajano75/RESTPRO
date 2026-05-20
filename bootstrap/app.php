@@ -38,25 +38,18 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        // Sessao expirada / token CSRF nao bate. Em vez de mostrar a tela
-        // generica "419 Pagina Expirada", redirecionamos suavemente para o
-        // login com mensagem amigavel, e em casos Inertia recarregamos a
-        // pagina (transparente).
+        // Sessao expirada / token CSRF nao bate. Redireciona para login
+        // com mensagem amigavel em vez da tela generica "419 Pagina Expirada".
         $exceptions->render(function (TokenMismatchException $e, Request $request) {
-            $msg = 'Sua sessao expirou. Faca login novamente.';
-
-            if ($request->inertia()) {
-                // Devolve um 409 Conflict que o Inertia interpreta como
-                // "recarregue a pagina", e o usuario cai no /login se nao
-                // estiver mais autenticado.
-                return back()->with('error', $msg)->setStatusCode(409);
-            }
+            $msg = 'Sua sessão expirou. Faça login novamente.';
 
             if ($request->wantsJson()) {
                 return response()->json(['message' => $msg], 419);
             }
 
-            // Request normal (form submit tradicional)
+            // Para requests Inertia e forms normais: redireciona para login.
+            // NAO devolvemos 409 aqui porque o Inertia trata 409 como
+            // "recarregue a pagina" e isso interfere no fluxo de login/logout.
             if (auth()->check()) {
                 return redirect()->back()->with('error', $msg);
             }

@@ -1,7 +1,7 @@
 import '../css/app.css';
 import './bootstrap';
 
-import { createInertiaApp, router } from '@inertiajs/react';
+import { createInertiaApp } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
 import { route } from 'ziggy-js';
@@ -12,27 +12,22 @@ window.route = route;
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
 
 // ─── Tratamento de sessao expirada (CSRF/419) ────────────────────────
-// Quando o backend devolve 419 (TokenMismatchException) ou nosso 409
-// (do handler em bootstrap/app.php), recarregamos a pagina inteira para
-// pegar o token CSRF fresco. O usuario re-tenta a acao automaticamente
-// e ja funciona.
-router.on('invalid', (event) => {
-    const status = event.detail.response?.status;
-    if (status === 419 || status === 409) {
-        event.preventDefault();
-        // Recarrega a pagina para pegar token CSRF novo. Se a sessao
-        // expirou de verdade, o backend redireciona para /login.
-        window.location.reload();
+// Intercepta respostas 419 do axios (chamadas fetch/ajax diretas).
+// Para requests Inertia normais (login, logout, forms), o Inertia ja
+// trata redirects corretamente — NAO interferimos neles para nao
+// quebrar o fluxo de autenticacao.
+window.axios.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        if (error.response?.status === 419) {
+            // Token CSRF expirou em uma chamada axios direta (ex: caixa,
+            // impressao, keep-alive). Recarrega a pagina para pegar token
+            // novo. Nao afeta requests Inertia (que usam fetch, nao axios).
+            window.location.reload();
+        }
+        return Promise.reject(error);
     }
-});
-
-router.on('error', (event) => {
-    const status = event.detail.errors?.status;
-    if (status === 419) {
-        event.preventDefault();
-        window.location.reload();
-    }
-});
+);
 
 createInertiaApp({
     title: (title) => `${title} - ${appName}`,
