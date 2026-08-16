@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
 use App\Events\PedidoItemAtualizadoEvent;
 use App\Models\Atendimento;
 use App\Models\Caixa;
@@ -108,7 +109,7 @@ class GarcomAppController extends Controller
 
         $request->validate([
             'item_id' => 'required|exists:cardapio_itens,id',
-            'quantidade' => 'required|integer|min:1',
+            'quantidade' => 'required|integer|min:1|max:99',
             'observacoes' => 'nullable|string|max:255',
         ]);
 
@@ -158,6 +159,7 @@ class GarcomAppController extends Controller
         $this->atualizarTotalPedido($pedido);
 
         broadcast(new PedidoItemAtualizadoEvent($pedido, $novoItem ?? $itemExistente, 'criado'));
+        broadcast(new DashboardUpdatedEvent($pedido->empresa_id));
 
         // Impressão automática no setor do produto (assíncrona)
         try {
@@ -206,6 +208,8 @@ class GarcomAppController extends Controller
             'cancelado_por' => $garcomId,
         ]);
         $this->atualizarTotalPedido($pedido);
+
+        broadcast(new DashboardUpdatedEvent($pedido->empresa_id));
 
         return redirect()->back();
     }
@@ -259,6 +263,8 @@ class GarcomAppController extends Controller
                 $atendimento->update(['status' => 'encerrado', 'encerrado_em' => now()]);
             }
         }
+
+        broadcast(new DashboardUpdatedEvent($pedido->empresa_id));
 
         return redirect()->route('garcom.app.index')->with('success', 'Comanda fechada!');
     }

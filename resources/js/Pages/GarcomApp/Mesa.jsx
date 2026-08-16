@@ -2,8 +2,11 @@ import { Head, usePage, router } from '@inertiajs/react';
 import { useState, useEffect } from 'react';
 import { 
     ArrowLeft, ShoppingCart, Plus, Minus, Trash2, 
-    Send, Check, X, AlertCircle, Volume2, ChefHat, Wine, MessageSquare
+    Send, Check, X, AlertCircle, Volume2, ChefHat, Wine, MessageSquare, Printer
 } from 'lucide-react';
+import ComandaPrintModal from '@/Components/ComandaPrintModal';
+import QuantityStepper from '@/Components/QuantityStepper';
+import { imprimirCupom } from '@/utils/impressao';
 
 export default function Mesa(props) {
     const { mesa, pedido, categorias, garcomLogado, atendenteAtual, atendente, comandasCount = 1 } = props;
@@ -19,6 +22,8 @@ export default function Mesa(props) {
     const [loading, setLoading] = useState(false);
     const [obsModal, setObsModal] = useState(null);
     const [observacao, setObservacao] = useState('');
+    const [printModalOpen, setPrintModalOpen] = useState(false);
+    const [imprimindoComanda, setImprimindoComanda] = useState(false);
 
     useEffect(() => {
         if (categorias?.length > 0 && !categoriaAtiva) {
@@ -35,6 +40,34 @@ export default function Mesa(props) {
 
     // Filtrar itens cancelados do carrinho
     const carrinho = pedido?.itens?.filter(i => !i.cancelado_em) || [];
+
+    // ── Impressão ────────────────────────────────────────────────────────────
+
+    const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.content;
+
+    // Impressão via servidor (impressora térmica de rede)
+    // Usa a rota garcom.app.imprimir — pública, sem exigir auth Laravel
+    const handleImprimirComandaSetor = async () => {
+        if (!pedido?.id || carrinho.length === 0) return;
+        setImprimindoComanda(true);
+        try {
+            const resp = await fetch(route('garcom.app.imprimir', pedido.id), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken(),
+                },
+            });
+            const data = await resp.json();
+            if (!data.sucesso) {
+                alert('⚠️ Nenhuma impressora de setor configurada. Acesse Configurações → Impressoras.');
+            }
+        } catch {
+            alert('Erro ao conectar com a impressora.');
+        } finally {
+            setImprimindoComanda(false);
+        }
+    };
 
     // O app do garçom (sem auth Laravel) não escuta o KDS em tempo real
     // — o KDS é privado por empresa e exige autenticação. O fluxo do garçom
@@ -80,7 +113,10 @@ export default function Mesa(props) {
         
         if (busca.trim()) {
             const buscaLower = busca.toLowerCase();
-            produtos = produtos.filter(p => p.nome.toLowerCase().includes(buscaLower));
+            produtos = produtos.filter(p => 
+                p.nome.toLowerCase().includes(buscaLower) || 
+                (p.codigo && String(p.codigo).toLowerCase().includes(buscaLower))
+            );
         }
         
         return produtos;
@@ -99,7 +135,7 @@ export default function Mesa(props) {
         if (!atendenteAtual) return;
 
         const qtd = quantidades[produto.id] || 1;
-        setObsModal({ id: produto.id, nome: produto.nome, qtd });
+        setObsModal({ id: produto.id, nome: produto.nome, qtd, preco: parseFloat(produto.preco) || 0 });
         setObservacao('');
     };
 
@@ -138,6 +174,15 @@ export default function Mesa(props) {
     };
 
     const totalPedido = pedido?.itens?.reduce((acc, item) => acc + (item.quantidade * item.preco_unitario), 0) || 0;
+
+    // Totais exibidos na modal de observações — excluem itens cancelados
+    // (mesma lógica do backend em atualizarTotalPedido) e projetam o valor
+    // do item que está sendo adicionado em tempo real.
+    const totalComandaAtual = carrinho.reduce((acc, item) => acc + (item.quantidade * item.preco_unitario), 0) || 0;
+    const totalComandaProjetado = obsModal
+        ? totalComandaAtual + (obsModal.preco * obsModal.qtd)
+        : totalComandaAtual;
+
     const itensProntos = pedido?.itens?.filter(i => i.status_kds === 'pronto').length || 0;
 
     return (
@@ -183,6 +228,16 @@ export default function Mesa(props) {
                             {labelComanda} • {getTotalItens()} itens
                         </p>
                     </div>
+                    {/* Botão Imprimir Comanda (abre modal por setor) */}
+                    {carrinho.length > 0 && (
+                        <button
+                            onClick={() => setPrintModalOpen(true)}
+                            className="relative p-3 bg-white/20 hover:bg-white/30 rounded-xl transition-colors"
+                            title="Imprimir Comanda"
+                        >
+                            <Printer className="w-6 h-6" />
+                        </button>
+                    )}
                     <button 
                         onClick={() => setMostrarCarrinho(true)}
                         className="relative p-3 bg-white/20 hover:bg-white/30 rounded-xl transition-colors"
@@ -289,7 +344,14 @@ export default function Mesa(props) {
                                     )}
                                 </div>
                                 <div className="p-3">
-                                    <h3 className="font-bold text-sm text-gray-800 truncate">{produto.nome}</h3>
+                                    <div className="flex items-center gap-1.5 mb-1">
+                                        {produto.codigo && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 bg-violet-100 text-violet-700 rounded-md shrink-0">
+                                                #{produto.codigo}
+                                            </span>
+                                        )}
+                                        <h3 className="font-bold text-sm text-gray-800 truncate flex-1">{produto.nome}</h3>
+                                    </div>
                                     <p className="text-xl font-black text-emerald-600 mt-1">
                                         R$ {parseFloat(produto.preco).toFixed(2).replace('.', ',')}
                                     </p>
@@ -326,11 +388,32 @@ export default function Mesa(props) {
                         <div className="flex items-center justify-between mb-4">
                             <div>
                                 <h2 className="text-xl font-bold text-slate-800">{obsModal.nome}</h2>
-                                <p className="text-sm text-slate-500">Quantidade: {obsModal.qtd}</p>
+                                <p className="text-sm text-slate-500">R$ {obsModal.preco.toFixed(2).replace('.', ',')} cada</p>
                             </div>
                             <button onClick={() => setObsModal(null)} className="p-2 hover:bg-slate-100 rounded-xl">
                                 <X className="w-5 h-5 text-slate-500" />
                             </button>
+                        </div>
+
+                        {/* Quantidade */}
+                        <div className="mb-4">
+                            <label className="block text-sm font-semibold text-slate-700 mb-2">
+                                Quantidade
+                            </label>
+                            <div className="flex items-center justify-between bg-slate-50 rounded-2xl p-3">
+                                <QuantityStepper
+                                    value={obsModal.qtd}
+                                    onChange={(qtd) => setObsModal({ ...obsModal, qtd })}
+                                    min={1}
+                                    max={99}
+                                />
+                                <div className="text-right">
+                                    <p className="text-xs text-slate-500">Total</p>
+                                    <p className="text-xl font-black text-emerald-600">
+                                        R$ {(obsModal.preco * obsModal.qtd).toFixed(2).replace('.', ',')}
+                                    </p>
+                                </div>
+                            </div>
                         </div>
 
                         <div className="mb-4">
@@ -368,6 +451,28 @@ export default function Mesa(props) {
                                         {mod}
                                     </button>
                                 ))}
+                            </div>
+                        </div>
+
+                        {/* Total da comanda em tempo real */}
+                        <div className="mb-4 bg-slate-50 rounded-2xl p-4 space-y-2">
+                            <div className="flex items-center justify-between text-sm text-slate-500">
+                                <span>Total atual da comanda</span>
+                                <span className="font-semibold text-slate-700">
+                                    R$ {totalComandaAtual.toFixed(2).replace('.', ',')}
+                                </span>
+                            </div>
+                            <div className="flex items-center justify-between text-sm text-slate-500">
+                                <span>Este item ({obsModal.qtd}x)</span>
+                                <span className="font-semibold text-emerald-600">
+                                    + R$ {(obsModal.preco * obsModal.qtd).toFixed(2).replace('.', ',')}
+                                </span>
+                            </div>
+                            <div className="border-t border-slate-200 pt-2 flex items-center justify-between">
+                                <span className="font-bold text-slate-800">Total da comanda</span>
+                                <span className="font-black text-xl text-emerald-600">
+                                    R$ {totalComandaProjetado.toFixed(2).replace('.', ',')}
+                                </span>
                             </div>
                         </div>
 
@@ -481,6 +586,28 @@ export default function Mesa(props) {
                                     R$ {totalPedido.toFixed(2).replace('.', ',')}
                                 </span>
                             </div>
+
+                            {/* Botões de Impressão — mesmo padrão do PDV */}
+                            {carrinho.length > 0 && (
+                                <div className="grid grid-cols-2 gap-2 mb-3">
+                                    <button
+                                        onClick={() => { setMostrarCarrinho(false); setPrintModalOpen(true); }}
+                                        className="py-2.5 rounded-xl flex items-center justify-center gap-1.5 text-white font-medium text-sm bg-gray-700 hover:bg-gray-800 transition-all shadow-sm"
+                                    >
+                                        <Printer className="w-4 h-4" />
+                                        Comandas
+                                    </button>
+                                    <button
+                                        onClick={handleImprimirComandaSetor}
+                                        disabled={imprimindoComanda}
+                                        className="py-2.5 rounded-xl flex items-center justify-center gap-1.5 text-white font-medium text-sm bg-violet-600 hover:bg-violet-700 disabled:opacity-50 transition-all shadow-sm"
+                                    >
+                                        <Printer className="w-4 h-4" />
+                                        {imprimindoComanda ? 'Imprimindo...' : 'Impr. Setor'}
+                                    </button>
+                                </div>
+                            )}
+
                             <div className="flex gap-3">
                                 <a
                                     href={route('garcom.app.index')}
@@ -505,6 +632,14 @@ export default function Mesa(props) {
                     </div>
                 </div>
             )}
+
+            {/* Modal de Comandas por Setor — mesmo componente do PDV e Balcão */}
+            <ComandaPrintModal
+                isOpen={printModalOpen}
+                onClose={() => setPrintModalOpen(false)}
+                pedido={pedido}
+                mesa={mesa}
+            />
         </div>
     );
 }

@@ -3,16 +3,32 @@ window.axios = axios;
 
 window.axios.defaults.headers.common['X-Requested-With'] = 'XMLHttpRequest';
 
+// Configura o axios para ler automaticamente o cookie XSRF-TOKEN e
+// enviar no header X-XSRF-TOKEN em cada request. O Inertia usa o
+// mesmo axios, entao isso se aplica a login, logout e todos os forms.
+window.axios.defaults.xsrfCookieName = 'XSRF-TOKEN';
+window.axios.defaults.xsrfHeaderName = 'X-XSRF-TOKEN';
+
 const csrfMeta = document.head.querySelector('meta[name="csrf-token"]');
 if (csrfMeta) {
     window.axios.defaults.headers.common['X-CSRF-TOKEN'] = csrfMeta.content;
 }
 
 // ─── Service Worker ───────────────────────────────────────────────────
-// Forca o update do SW em qualquer host para que o service-worker.js
-// atual (que se auto-desregistra) substitua versoes antigas que
-// cacheavam HTML com token CSRF velho (causa do 419).
+// Garante que o service-worker.js atual (que se auto-desregistra e limpa
+// caches) substitua versoes antigas que cacheavam HTML com token CSRF
+// velho e respostas Inertia obsoletas (causas dos 419 e de totais que
+// so atualizavam apos refresh manual).
+//
+// updateViaCache: 'none' força o navegador a baixar o service-worker.js
+// do servidor (ignorando o cache HTTP) e registra o SW novo mesmo nas
+// páginas do App Garçom / Cardápio QR, que não passam pelo DashboardLayout.
 if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update())
+        .catch(() => {});
+
+    // Fallback: atualiza quaisquer registros antigos existentes.
     navigator.serviceWorker.getRegistrations().then((regs) => {
         regs.forEach((reg) => reg.update());
     });
