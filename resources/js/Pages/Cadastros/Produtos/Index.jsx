@@ -1,9 +1,11 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import { useConfirm } from '@/Components/ConfirmModal';
 import { 
     Plus, Edit2, Trash2, Search, DollarSign, ImageIcon, X, Upload,
-    ChefHat, UtensilsCrossed, Wine, Coffee, IceCream, Cake, Sandwich, Salad, Pizza, Printer
+    ChefHat, UtensilsCrossed, Wine, Coffee, IceCream, Cake, Sandwich, Salad, Pizza, Printer,
+    Package as PackageIcon, Link as LinkIcon
 } from 'lucide-react';
 
 const CATEGORIA_ICONS = {
@@ -16,6 +18,10 @@ const CATEGORIA_ICONS = {
 };
 
 export default function ProdutosIndex({ auth, itens, categorias, setores }) {
+    const { props } = usePage();
+    const estoqueItens = props.estoqueItens || [];
+    const estoqueBebidas = estoqueItens.filter(i => i.tipo === 'bebida');
+    const estoqueProdutos = estoqueItens.filter(i => i.tipo === 'produto_acabado');
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [selectedItem, setSelectedItem] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
@@ -29,13 +35,19 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
         setor: 'Cozinha',
         imagem: null,
         tipo: 'normal',
-        itens_combo: []
+        itens_combo: [],
+        codigo: '',
+        visivel_cardapio: true,
+        estoque_item_id: '',
     });
     const [previewImage, setPreviewImage] = useState(null);
     const [showGrid, setShowGrid] = useState(true);
 
     const filteredItens = itens?.filter(item => {
-        const matchesSearch = item.nome.toLowerCase().includes(searchTerm.toLowerCase());
+        const termo = searchTerm.toLowerCase();
+        const matchesSearch = 
+            item.nome.toLowerCase().includes(termo) ||
+            (item.codigo && item.codigo.toLowerCase().includes(termo));
         const matchesCategoria = filterCategoria === 'Todos' || item.categoria?.nome === filterCategoria;
         return matchesSearch && matchesCategoria;
     }) || [];
@@ -56,7 +68,10 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                 setor: item.setor || 'Cozinha',
                 imagem: null,
                 tipo: item.tipo || 'normal',
-                itens_combo: item.itens_combo || []
+                itens_combo: item.itens_combo || [],
+                codigo: item.codigo || '',
+                visivel_cardapio: item.visivel_cardapio !== false,
+                estoque_item_id: item.estoque_item_id || '',
             });
             setPreviewImage(item.imagem ? `/${item.imagem}` : null);
             setSelectedItem(item);
@@ -66,11 +81,14 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                 descricao: '',
                 preco: '',
                 custo: '',
-                categoria: categorias[0]?.nome || '',
+                categoria: categorias?.[0]?.nome || '',
                 setor: setores?.[0]?.nome || 'Cozinha',
                 imagem: null,
                 tipo: 'normal',
-                itens_combo: []
+                itens_combo: [],
+                codigo: '',
+                visivel_cardapio: true,
+                estoque_item_id: '',
             });
             setPreviewImage(null);
             setSelectedItem(null);
@@ -106,6 +124,11 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
         formDataToSend.append('categoria', formData.categoria);
         formDataToSend.append('setor', formData.setor);
         formDataToSend.append('tipo', formData.tipo);
+        formDataToSend.append('codigo', formData.codigo || '');
+        formDataToSend.append('visivel_cardapio', formData.visivel_cardapio ? 1 : 0);
+        if (formData.estoque_item_id) {
+            formDataToSend.append('estoque_item_id', formData.estoque_item_id);
+        }
         if (formData.imagem) {
             formDataToSend.append('imagem', formData.imagem);
         }
@@ -127,8 +150,16 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
         }
     };
 
-    const handleDelete = (item) => {
-        if (confirm(`Excluir produto "${item.nome}"?`)) {
+    const confirm = useConfirm();
+
+    const handleDelete = async (item) => {
+        const confirmed = await confirm({
+            title: 'Excluir Produto',
+            message: `Excluir produto "${item.nome}"?`,
+            confirmText: 'Excluir',
+            variant: 'danger',
+        });
+        if (confirmed) {
             router.delete(route('cadastros.produtos.destroy', item.id));
         }
     };
@@ -263,7 +294,14 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                                         >
                                             {item.categoria?.nome || item.categoria}
                                         </span>
-                                        <h3 className="font-semibold text-gray-900 truncate">{item.nome}</h3>
+                                        {item.visivel_cardapio === false && (
+                                            <span className="ml-1 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-600 mb-2">
+                                                Oculto no QR
+                                            </span>
+                                        )}
+                                        <h3 className="font-semibold text-gray-900 truncate">
+                                            {item.codigo ? `#${item.codigo} - ` : ''}{item.nome}
+                                        </h3>
                                         {item.descricao && (
                                             <p className="text-sm text-gray-500 truncate mt-1">{item.descricao}</p>
                                         )}
@@ -304,7 +342,9 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                                                             )}
                                                         </div>
                                                         <div>
-                                                            <h3 className="font-medium text-gray-900">{item.nome}</h3>
+                                                            <h3 className="font-medium text-gray-900">
+                                                                {item.codigo ? `#${item.codigo} - ` : ''}{item.nome}
+                                                            </h3>
                                                             {item.descricao && (
                                                                 <p className="text-sm text-gray-500 truncate max-w-xs">{item.descricao}</p>
                                                             )}
@@ -318,6 +358,11 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                                                     >
                                                         {item.categoria?.nome || item.categoria}
                                                     </span>
+                                                    {item.visivel_cardapio === false && (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-600">
+                                                            Oculto no QR
+                                                        </span>
+                                                    )}
                                                 </td>
                                                 <td className="px-6 py-4">
                                                     <span className="text-gray-900 font-semibold flex items-center gap-1">
@@ -507,7 +552,56 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                                             ))}
                                         </select>
                                     </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Código</label>
+                                        <input
+                                            type="text"
+                                            value={formData.codigo}
+                                            onChange={(e) => setFormData({ ...formData, codigo: e.target.value })}
+                                            placeholder="Ex: 101"
+                                            className="w-full border border-gray-300 rounded-lg shadow-sm focus:border-cobalt-500 focus:ring-cobalt-500 px-3 py-2"
+                                        />
+                                    </div>
                                 </div>
+                                {/* Vincular Item de Estoque */}
+                                <div className="p-3 bg-purple-50 rounded-lg border border-purple-200">
+                                    <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-2">
+                                        <PackageIcon className="w-4 h-4 text-purple-600" />
+                                        Vincular Item de Estoque
+                                    </label>
+                                    <select
+                                        value={formData.estoque_item_id}
+                                        onChange={(e) => setFormData({ ...formData, estoque_item_id: e.target.value })}
+                                        className="w-full border border-gray-300 rounded-lg shadow-sm focus:border-cobalt-500 focus:ring-cobalt-500 px-3 py-2 mt-1"
+                                    >
+                                        <option value="">Sem vínculo com estoque</option>
+                                        {estoqueBebidas?.length > 0 && (
+                                            <optgroup label="🍺 Bebidas">
+                                                {estoqueBebidas.map(item => (
+                                                    <option key={item.id} value={item.id}>
+                                                        {item.nome} ({Number(item.quantidade_atual).toFixed(0)} {item.unidade_medida})
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                        )}
+                                        {estoqueProdutos?.length > 0 && (
+                                            <optgroup label="📦 Prod. Acabados">
+                                                {estoqueProdutos.map(item => (
+                                                    <option key={item.id} value={item.id}>
+                                                        {item.nome} ({Number(item.quantidade_atual).toFixed(0)} {item.unidade_medida})
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                        )}
+                                    </select>
+                                    {formData.estoque_item_id && (
+                                        <p className="text-xs text-purple-600 mt-1 flex items-center gap-1">
+                                            <LinkIcon className="w-3 h-3" />
+                                            Ao vender este produto, o estoque será baixado automaticamente.
+                                        </p>
+                                    )}
+                                </div>
+
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
                                         <Printer className="w-4 h-4" /> Setor
@@ -528,6 +622,28 @@ export default function ProdutosIndex({ auth, itens, categorias, setores }) {
                                         Define para qual setor o pedido será enviado e onde a comanda será impressa.
                                     </p>
                                 </div>
+
+                                {/* Visível no Cardápio Digital */}
+                                <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200">
+                                    <div>
+                                        <p className="text-sm font-medium text-gray-700">Visível no Cardápio Digital</p>
+                                        <p className="text-xs text-gray-500">Se desativado, o produto não aparece para o cliente via QR Code</p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFormData({ ...formData, visivel_cardapio: !formData.visivel_cardapio })}
+                                        className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                            formData.visivel_cardapio ? 'bg-cobalt-600' : 'bg-gray-300'
+                                        }`}
+                                    >
+                                        <span
+                                            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                                                formData.visivel_cardapio ? 'translate-x-5' : 'translate-x-0'
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+                                
                             </div>
                             <div className="px-6 py-4 bg-gray-50 flex justify-end gap-3 rounded-b-xl border-t border-gray-100">
                                 <button

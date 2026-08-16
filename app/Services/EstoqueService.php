@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CardapioItem;
 use App\Models\EstoqueItem;
 use App\Models\FichaTecnica;
 use App\Models\MovimentacaoEstoque;
@@ -24,6 +25,16 @@ class EstoqueService
 
     public function calcularCustoItem(PedidoItem $item): float
     {
+        // 1) Tenta custo direto via estoque_item_id (bebidas/prod. acabados)
+        $cardapioItem = $item->item;
+        if ($cardapioItem && $cardapioItem->estoque_item_id) {
+            $estoqueItem = $cardapioItem->estoqueItem;
+            if ($estoqueItem && $estoqueItem->custo_unitario) {
+                return $estoqueItem->custo_unitario * $item->quantidade;
+            }
+        }
+
+        // 2) Fallback: Ficha Técnica (ingredientes)
         $fichaTecnicas = FichaTecnica::where('produto_id', $item->item_id)->get();
 
         $custo = 0;
@@ -40,6 +51,27 @@ class EstoqueService
         $itensSemEstoque = [];
 
         foreach ($pedido->itens as $item) {
+            $cardapioItem = $item->item;
+
+            // 1) Verifica estoque direto (bebidas/prod. acabados)
+            if ($cardapioItem && $cardapioItem->estoque_item_id) {
+                $estoqueItem = $cardapioItem->estoqueItem;
+                if ($estoqueItem) {
+                    $qtdNecessaria = $item->quantidade;
+                    if ($estoqueItem->quantidade_atual < $qtdNecessaria) {
+                        $itensInsuficientes[] = [
+                            'produto'     => $cardapioItem->nome,
+                            'ingrediente' => $estoqueItem->nome,
+                            'necessario'  => $qtdNecessaria,
+                            'disponivel'  => $estoqueItem->quantidade_atual,
+                            'unidade'     => $estoqueItem->unidade_medida,
+                        ];
+                    }
+                }
+                continue;
+            }
+
+            // 2) Verifica via Ficha Técnica
             $fichaTecnicas = FichaTecnica::where('produto_id', $item->item_id)->get();
 
             foreach ($fichaTecnicas as $ficha) {
@@ -75,6 +107,59 @@ class EstoqueService
         $alertas = [];
 
         foreach ($pedido->itens as $item) {
+            $cardapioItem = $item->item;
+
+            // 1) Baixa direta via estoque_item_id (bebidas/prod. acabados)
+            if ($cardapioItem && $cardapioItem->estoque_item_id) {
+                $estoqueItem = $cardapioItem->estoqueItem;
+                if ($estoqueItem) {
+                    $qtdNecessaria = $item->quantidade;
+
+                    if ($estoqueItem->quantidade_atual < $qtdNecessaria) {
+                        $alertas[] = [
+                            'produto'    => $cardapioItem->nome,
+                            'ingrediente'=> $estoqueItem->nome,
+                            'necessario' => $qtdNecessaria,
+                            'disponivel' => $estoqueItem->quantidade_atual,
+                            'unidade'    => $estoqueItem->unidade_medida,
+                        ];
+
+                        \Illuminate\Support\Facades\Log::warning(
+                            '[EstoqueService] Baixa de bebida com estoque negativo',
+                            [
+                                'pedido_id'          => $pedido->id,
+                                'produto_nome'       => $cardapioItem->nome,
+                                'estoque_item_id'    => $estoqueItem->id,
+                                'quantidade_atual'   => $estoqueItem->quantidade_atual,
+                                'quantidade_necessaria' => $qtdNecessaria,
+                            ]
+                        );
+                    }
+
+                    $estoqueItem->quantidade_atual -= $qtdNecessaria;
+                    $estoqueItem->save();
+
+                    MovimentacaoEstoque::create([
+                        'estoque_item_id' => $estoqueItem->id,
+                        'tipo' => 'saida',
+                        'quantidade' => $qtdNecessaria,
+                        'motivo' => "Venda - {$cardapioItem->nome} ({$item->quantidade}x)",
+                        'usuario_id' => $usuarioId,
+                        'pedido_id' => $pedido->id,
+                        'empresa_id' => $pedido->empresa_id,
+                    ]);
+
+                    $itensBaixados[] = [
+                        'ingrediente' => $estoqueItem->nome,
+                        'quantidade'  => $qtdNecessaria,
+                        'unidade'     => $estoqueItem->unidade_medida,
+                        'custo'       => $qtdNecessaria * ($estoqueItem->custo_unitario ?? 0),
+                    ];
+                }
+                continue;
+            }
+
+            // 2) Baixa via Ficha Técnica (ingredientes compostos)
             $fichaTecnicas = FichaTecnica::where('produto_id', $item->item_id)->get();
 
             if ($fichaTecnicas->isEmpty()) {
@@ -86,8 +171,6 @@ class EstoqueService
                 $ingrediente = $ficha->ingrediente;
 
                 if ($ingrediente->quantidade_atual < $quantidadeNecessaria) {
-                    // Estoque insuficiente — gravamos alerta mas seguimos com a baixa
-                    // (a regra de negócio do RestPro permite estoque negativo).
                     $alertas[] = [
                         'produto'    => $item->item->nome,
                         'ingrediente'=> $ingrediente->nome,
@@ -131,20 +214,17 @@ class EstoqueService
         }
 
         return [
-            // 'completo' = a operação foi até o fim (sempre true se chegamos aqui).
-            // 'alertas' = lista de itens em que o estoque ficou negativo.
-            // 'sucesso' (legado) = true quando não houve nenhum alerta.
-            'completo'        => true,
-            'alertas'         => $alertas,
-            'sucesso'         => empty($alertas),
-            'itens_baixados'  => $itensBaixados,
-            'erros'           => $alertas, // alias retrocompatível
+            'completo'       => true,
+            'alertas'        => $alertas,
+            'sucesso'        => empty($alertas),
+            'itens_baixados' => $itensBaixados,
+            'erros'          => $alertas,
         ];
     }
 
     public function getIngredientesBaixoEstoque(): Collection
     {
-        return EstoqueItem::whereRaw('quantidade_atual <= quantidade_minima')
+        return EstoqueItem::baixoEstoque()
             ->orderBy('quantidade_atual')
             ->get();
     }

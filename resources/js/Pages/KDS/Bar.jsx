@@ -1,6 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState, useEffect, useRef } from 'react';
-import { Beer, Clock, CheckCircle, PlayCircle, Wine, RefreshCw, Volume2 } from 'lucide-react';
+import { Beer, Bell, Clock, CheckCircle, PlayCircle, Wine, RefreshCw, Volume2 } from 'lucide-react';
 import { subscribeKds, unsubscribeKds } from '@/utils/realtime';
 
 export default function Bar({ pedidos, stats }) {
@@ -10,6 +10,7 @@ export default function Bar({ pedidos, stats }) {
     const [pedidosList, setPedidosList] = useState(pedidos || []);
     const [statsData, setStatsData] = useState(stats || { pendentes: 0, em_preparo: 0, prontos: 0 });
     const [novoPedido, setNovoPedido] = useState(null);
+    const [badgeCount, setBadgeCount] = useState(0);
 
     useEffect(() => {
         setPedidosList(pedidos || []);
@@ -28,9 +29,14 @@ export default function Bar({ pedidos, stats }) {
 
         channel.listen('.pedido.atualizado', (data) => {
             if (data.item?.setor === 'bar') {
-                playNotificationSound();
-                setNovoPedido(data);
-                setTimeout(() => setNovoPedido(null), 3000);
+                // Só notifica como NOVO pedido se a ação for 'criado'
+                // (evita loop ao iniciar/marcar pronto no próprio KDS)
+                if (data.acao === 'criado') {
+                    playNotificationSound();
+                    setNovoPedido(data);
+                    setBadgeCount(prev => prev + 1);
+                    setTimeout(() => setNovoPedido(null), 3000);
+                }
 
                 router.reload({ only: ['pedidos'] });
             }
@@ -159,8 +165,26 @@ export default function Bar({ pedidos, stats }) {
                             <div className="text-gray-400 text-sm">{currentTime.toLocaleDateString('pt-BR')}</div>
                         </div>
 
+                        {badgeCount > 0 && (
+                            <button
+                                onClick={() => {
+                                    setBadgeCount(0);
+                                    router.reload({ only: ['pedidos'] });
+                                }}
+                                className="relative p-3 bg-purple-600/80 hover:bg-purple-500 rounded-lg transition-colors animate-pulse"
+                                title="Novos pedidos"
+                            >
+                                <Bell className="w-5 h-5" />
+                                <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center">
+                                    {badgeCount > 9 ? '9+' : badgeCount}
+                                </span>
+                            </button>
+                        )}
                         <button
-                            onClick={() => router.reload({ only: ['pedidos'] })}
+                            onClick={() => {
+                                setBadgeCount(0);
+                                router.reload({ only: ['pedidos'] });
+                            }}
                             className="p-3 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
                         >
                             <RefreshCw className="w-5 h-5" />

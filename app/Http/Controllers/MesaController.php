@@ -264,7 +264,7 @@ class MesaController extends Controller
         $mesaDestino = Mesa::findOrFail($validated['mesa_destino_id']);
 
         if ($mesaOrigem->id === $mesaDestino->id) {
-            return redirect()->back()->with('error', 'Não é possível mover para a mesma mesa.');
+            return response()->json(['success' => false, 'message' => 'Não é possível mover para a mesma mesa.'], 422);
         }
 
         $pedidoDestino = Pedido::where('mesa_id', $mesaDestino->id)
@@ -281,7 +281,9 @@ class MesaController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($pedido, $pedidoDestino, $validated, $mesaOrigem) {
+        $pedidoDeletado = false;
+
+        DB::transaction(function () use ($pedido, $pedidoDestino, $validated, $mesaOrigem, &$pedidoDeletado) {
             foreach ($validated['itens'] as $itemId) {
                 $item = PedidoItem::find($itemId);
 
@@ -314,6 +316,7 @@ class MesaController extends Controller
 
             if ($novoTotalOrigem == 0) {
                 $pedido->delete();
+                $pedidoDeletado = true;
                 $mesaOrigem->update(['status' => 'livre']);
 
                 \App\Models\Atendimento::where('mesa_id', $mesaOrigem->id)
@@ -328,8 +331,21 @@ class MesaController extends Controller
             $pedidoDestino->save();
         });
 
-        return redirect()->back()
-            ->with('success', "Itens movidos para Mesa {$mesaDestino->numero_mesa}.");
+        if ($pedidoDeletado) {
+            return response()->json([
+                'success' => true,
+                'redirect' => route('mesas.index'),
+                'message' => "Todos os itens foram movidos para Mesa {$mesaDestino->numero_mesa}.",
+            ]);
+        }
+
+        // Pedido ainda tem itens — retorna JSON com dados atualizados
+        $pedido->load('itens.item');
+        return response()->json([
+            'success' => true,
+            'pedido' => $pedido,
+            'message' => "Itens movidos para Mesa {$mesaDestino->numero_mesa}.",
+        ]);
     }
 
     public function agrupar(Request $request, Mesa $mesa)

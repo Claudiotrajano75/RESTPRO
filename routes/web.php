@@ -22,6 +22,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RelatoriosController;
 use App\Http\Controllers\ReservaController;
 use App\Http\Controllers\CardapioQRController;
+use App\Http\Controllers\FinanceiroController;
 use App\Http\Controllers\SetorController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
@@ -54,6 +55,50 @@ Route::post('/cardapio/{codigo}/adicionar', [CardapioQRController::class, 'adici
 Route::get('/cardapio/{codigo}/status', [CardapioQRController::class, 'statusPedido'])->name('cardapio.status');
 Route::post('/cardapio/{codigo}/conta', [CardapioQRController::class, 'solicitarConta'])->name('cardapio.conta');
 
+// Página de limpeza de service worker — acessar uma vez para remover SW antigo
+// que pode estar cacheando HTML com token CSRF velho (causa do 419).
+Route::get('/clear-sw', function () {
+    return response(<<<'HTML'
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Limpando cache...</title></head>
+<body>
+<p id="msg">Removendo service worker antigo...</p>
+<script>
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations().then(function(regs) {
+        var promises = regs.map(function(reg) { return reg.unregister(); });
+        return Promise.all(promises);
+    }).then(function() {
+        return caches.keys();
+    }).then(function(names) {
+        return Promise.all(names.map(function(n) { return caches.delete(n); }));
+    }).then(function() {
+        document.getElementById('msg').textContent = 'Pronto! Redirecionando...';
+        setTimeout(function() { window.location.href = '/login'; }, 1500);
+    });
+} else {
+    window.location.href = '/login';
+}
+</script>
+</body>
+</html>
+HTML, 200, ['Content-Type' => 'text/html']);
+})->name('clear-sw');
+
+// Serve o service-worker.js com headers que impedem cache e bypassam o SW antigo.
+// O SW antigo nao intercepta requests para o proprio arquivo do SW.
+Route::get('/service-worker.js', function () {
+    $path = public_path('service-worker.js');
+    return response()->file($path, [
+        'Content-Type'  => 'application/javascript',
+        'Cache-Control' => 'no-cache, no-store, must-revalidate',
+        'Pragma'        => 'no-cache',
+        'Expires'       => '0',
+        'Service-Worker-Allowed' => '/',
+    ]);
+});
+
 // App Garçom (Mobile) - Rotas Públicas
 Route::get('/app/garcom/login', [GarcomLoginController::class, 'showLogin'])->name('garcom.login');
 Route::post('/app/garcom/login', [GarcomLoginController::class, 'login'])->name('garcom.login.post');
@@ -68,9 +113,23 @@ Route::post('/app/garcom/mesa/{mesa}/nova-comanda', [GarcomAppController::class,
 Route::post('/app/garcom/mesa/{mesa}/abrir', [GarcomAppController::class, 'abrirMesa'])->name('garcom.app.abrir-mesa');
 Route::get('/app/garcom/pedido/{pedido}', [GarcomLoginController::class, 'atenderPedido'])->name('garcom.app.pedido');
 Route::post('/app/garcom/pedido/{pedido}/imprimir', function (\App\Models\Pedido $pedido) {
-    $impressao = app(\App\Services\ImpressaoService::class);
-    $resultado = $impressao->imprimirComandaPorSetor($pedido);
-    return response()->json($resultado);
+    try {
+        $temImpressora = \App\Models\Setor::where('empresa_id', $pedido->empresa_id)
+            ->where(function ($q) {
+                $q->whereNotNull('impressora_id')
+                  ->orWhere(fn ($q2) => $q2->where('impressora_ativa', true)->whereNotNull('impressora_ip'));
+            })->exists();
+
+        if (!$temImpressora) {
+            return response()->json(['sucesso' => false, 'erro' => 'Nenhuma impressora de setor configurada.']);
+        }
+
+        \App\Jobs\ImprimirComandaJob::dispatch($pedido->id);
+        return response()->json(['sucesso' => true, 'mensagem' => 'Impressão enviada com sucesso!']);
+    } catch (\Exception $e) {
+        \Illuminate\Support\Facades\Log::error('Erro ao despachar impressão de comanda via app garçom: ' . $e->getMessage());
+        return response()->json(['sucesso' => false, 'erro' => 'Falha ao enviar impressão']);
+    }
 })->name('garcom.app.imprimir');
 
 Route::middleware(['auth', 'verified', 'tenant.active'])->group(function () {
@@ -232,6 +291,16 @@ Route::middleware(['auth', 'verified', 'tenant.active'])->group(function () {
         Route::put('/setores/{setor}', [SetorController::class, 'update'])->name('cadastros.setores.update');
         Route::delete('/setores/{setor}', [SetorController::class, 'destroy'])->name('cadastros.setores.destroy');
     });
+    // Financeiro
+    Route::prefix('financeiro')->name('financeiro.')->group(function () {
+        Route::get('/', [FinanceiroController::class, 'index'])->name('index');
+        Route::get('/fluxo-caixa', [FinanceiroController::class, 'fluxoCaixa'])->name('fluxo');
+        Route::get('/contas-pagar', [FinanceiroController::class, 'contasPagar'])->name('contas');
+        Route::post('/contas-pagar', [FinanceiroController::class, 'storeContaPagar'])->name('contas.store');
+        Route::put('/contas-pagar/{conta}', [FinanceiroController::class, 'updateContaPagar'])->name('contas.update');
+        Route::post('/contas-pagar/{conta}/pagar', [FinanceiroController::class, 'pagarConta'])->name('contas.pagar');
+        Route::delete('/contas-pagar/{conta}', [FinanceiroController::class, 'destroyContaPagar'])->name('contas.destroy');
+    });
 });
 
 // Webhooks (públicos - gateways de pagamento)
@@ -240,6 +309,7 @@ Route::post('/webhook/{gateway}', [\App\Http\Controllers\WebhookController::clas
 Route::middleware('auth')->group(function () {
     // API Dashboard em tempo real
     Route::get('/api/dashboard/vendas-hoje', [DashboardController::class, 'vendasHoje']);
+    Route::get('/api/dashboard/refresh', [DashboardController::class, 'refresh'])->name('dashboard.refresh');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
@@ -254,19 +324,44 @@ Route::middleware('auth')->group(function () {
 require __DIR__.'/auth.php';
 
 // SuperAdmin (apenas role = super_admin)
-Route::middleware(['auth', 'verified', 'super.admin'])->prefix('super-admin')->group(function () {
-    Route::get('/dashboard', [\App\Http\Controllers\SuperAdmin\DashboardController::class, 'index'])->name('superadmin.dashboard');
+Route::middleware(['auth', 'verified', 'super.admin'])
+    ->prefix('superadmin')
+    ->group(function () {
+        // Dashboard
+        Route::get('/dashboard', [App\Http\Controllers\SuperAdmin\DashboardController::class, 'index'])
+            ->name('superadmin.dashboard');
 
-    // Empresas
-    Route::get('/empresas', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'index'])->name('superadmin.empresas.index');
-    Route::post('/empresas', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'store'])->name('superadmin.empresas.store');
-    Route::patch('/empresas/{empresa}', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'update'])->name('superadmin.empresas.update');
-    Route::delete('/empresas/{empresa}', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'destroy'])->name('superadmin.empresas.destroy');
-    Route::post('/empresas/{empresa}/toggle-status', [\App\Http\Controllers\SuperAdmin\EmpresaController::class, 'toggleStatus'])->name('superadmin.empresas.toggle-status');
+        // Empresas
+        Route::post('/empresas/{empresa}/toggle-status', [App\Http\Controllers\SuperAdmin\EmpresaController::class, 'toggleStatus'])
+            ->name('empresas.toggle-status');
+        Route::resource('empresas', App\Http\Controllers\SuperAdmin\EmpresaController::class)->except(['show']);
 
-    // Planos
-    Route::get('/planos', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'index'])->name('superadmin.planos.index');
-    Route::post('/planos', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'store'])->name('superadmin.planos.store');
-    Route::patch('/planos/{plano}', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'update'])->name('superadmin.planos.update');
-    Route::delete('/planos/{plano}', [\App\Http\Controllers\SuperAdmin\PlanoController::class, 'destroy'])->name('superadmin.planos.destroy');
-});
+        // Planos
+        Route::resource('planos', App\Http\Controllers\SuperAdmin\PlanoController::class)->except(['show']);
+
+        // Usuários
+        Route::get('/usuarios', [App\Http\Controllers\SuperAdmin\UserController::class, 'index'])
+            ->name('superadmin.usuarios.index');
+        Route::post('/usuarios', [App\Http\Controllers\SuperAdmin\UserController::class, 'store'])
+            ->name('superadmin.usuarios.store');
+        Route::put('/usuarios/{user}', [App\Http\Controllers\SuperAdmin\UserController::class, 'update'])
+            ->name('superadmin.usuarios.update');
+        Route::delete('/usuarios/{user}', [App\Http\Controllers\SuperAdmin\UserController::class, 'destroy'])
+            ->name('superadmin.usuarios.destroy');
+
+        // Configurações Globais
+        Route::get('/configuracoes', [App\Http\Controllers\SuperAdmin\ConfiguracaoGlobalController::class, 'index'])
+            ->name('superadmin.configuracoes.index');
+        Route::post('/configuracoes', [App\Http\Controllers\SuperAdmin\ConfiguracaoGlobalController::class, 'update'])
+            ->name('superadmin.configuracoes.update');
+        Route::post('/configuracoes/upload-imagem', [App\Http\Controllers\SuperAdmin\ConfiguracaoGlobalController::class, 'uploadImagem'])
+            ->name('superadmin.configuracoes.upload-imagem');
+        Route::delete('/configuracoes/remover-imagem', [App\Http\Controllers\SuperAdmin\ConfiguracaoGlobalController::class, 'removerImagem'])
+            ->name('superadmin.configuracoes.remover-imagem');
+
+        // Auditoria (Super Admin - logs de todas as empresas)
+        Route::get('/auditoria', [App\Http\Controllers\SuperAdmin\AuditoriaController::class, 'index'])
+            ->name('superadmin.auditoria.index');
+        Route::get('/auditoria/{auditoria}', [App\Http\Controllers\SuperAdmin\AuditoriaController::class, 'show'])
+            ->name('superadmin.auditoria.show');
+    });

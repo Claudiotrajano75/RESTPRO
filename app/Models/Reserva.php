@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Reserva extends Model
 {
-    use HasFactory, HasUuids;
+    use Tenantable, HasFactory, HasUuids;
 
     protected $fillable = [
         'nome_cliente',
@@ -20,6 +21,7 @@ class Reserva extends Model
         'observacoes',
         'status',
         'mesa_id',
+        'empresa_id',
     ];
 
     protected $casts = [

@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
+use App\Events\ItemProntoEvent;
+use App\Events\ItemStatusChangedEvent;
 use App\Events\PedidoItemAtualizadoEvent;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
@@ -66,6 +69,8 @@ class KDSController extends Controller
         ]);
 
         broadcast(new PedidoItemAtualizadoEvent($item->pedido, $item, 'iniciado'));
+        broadcast(new ItemStatusChangedEvent($item));
+        broadcast(new DashboardUpdatedEvent(optional($item->pedido)->empresa_id ?? auth()->user()->empresa_id));
 
         return redirect()->back();
     }
@@ -78,6 +83,10 @@ class KDSController extends Controller
         ]);
 
         broadcast(new PedidoItemAtualizadoEvent($item->pedido, $item, 'pronto'));
+        broadcast(new ItemStatusChangedEvent($item));
+        broadcast(new ItemProntoEvent($item));
+
+        broadcast(new DashboardUpdatedEvent(optional($item->pedido)->empresa_id ?? auth()->user()->empresa_id));
 
         return redirect()->back();
     }

@@ -1,7 +1,9 @@
 import { Head } from '@inertiajs/react';
-import { useState, useEffect } from 'react';
-import { ShoppingCart, Plus, Minus, ChefHat, Clock, Bell, ArrowLeft, Trash2, Receipt, Users, Search } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { ShoppingCart, Plus, Minus, ChefHat, Clock, Bell, ArrowLeft, Trash2, Receipt, Users, Search, Volume2, CheckCircle } from 'lucide-react';
 import axios from 'axios';
+import OrderTimeline from '@/Components/OrderTimeline';
+import { subscribeMesaQR, unsubscribeMesaQR } from '@/utils/realtime';
 
 export default function CardapioQR({ mesa, empresa, categorias, pedidoAberto, comandas = [], codigo }) {
     const [carrinho, setCarrinho] = useState(() => {
@@ -27,6 +29,121 @@ export default function CardapioQR({ mesa, empresa, categorias, pedidoAberto, co
     const [comandaSelecionada, setComandaSelecionada] = useState(
         comandas.length === 1 ? comandas[0] : null
     );
+
+    // ─── Tempo real: Echo + notificações sonoras ─────────────────────────
+    const [ultimoEvento, setUltimoEvento] = useState(null);
+    const eventoTimerRef = useRef(null);
+
+    /**
+     * Toca um som suave de notificação quando o status do pedido muda.
+     * Usa Web Audio API — não precisa de arquivo de áudio externo.
+     */
+    const playNotificationSound = () => {
+        try {
+            // Cria um novo AudioContext a cada chamada para evitar o estado
+            // "suspended" que navegadores modernos impõem em contextos reutilizados.
+            // Web Audio API sem gesto do usuário pode não tocar, mas é o
+            // comportamento esperado — o som é um extra, não essencial.
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = ctx.createOscillator();
+            const gainNode = ctx.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(ctx.destination);
+
+            oscillator.frequency.value = 660;
+            oscillator.type = 'sine';
+            gainNode.gain.value = 0.2;
+
+            oscillator.start();
+            setTimeout(() => { oscillator.frequency.value = 880; }, 150);
+            setTimeout(() => { oscillator.frequency.value = 1046; }, 300);
+            setTimeout(() => {
+                oscillator.stop();
+                ctx.close();
+            }, 450);
+        } catch (e) {
+            // Audio não disponível — ignora silenciosamente
+        }
+    };
+
+    /**
+     * Inscreve no canal Echo da mesa para receber atualizações em tempo
+     * real do status dos itens do pedido (criado → em_preparo → pronto → servido).
+     */
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        if (!window.Echo) return;
+        if (!codigo) return;
+
+        const channel = subscribeMesaQR(codigo);
+        if (!channel) return;
+
+        channel.listen('.item.status.changed', (data) => {
+            if (!data || !data.item) return;
+
+            // Mostra flash notification
+            const acao = data.acao;
+            const itemNome = data.item?.nome || 'Item';
+            const qtd = data.item?.quantidade || 1;
+
+            const statusLabel = {
+                'criado': 'Recebido',
+                'pendente': 'Pendente',
+                'em_preparo': 'Preparando',
+                'pronto': 'Pronto',
+                'servido': 'Entregue',
+            };
+
+            setUltimoEvento({
+                acao,
+                label: statusLabel[acao] || acao,
+                itemNome,
+                quantidade: qtd,
+            });
+
+            // Toca som se o item ficou pronto
+            if (acao === 'pronto') {
+                playNotificationSound();
+            }
+
+            // Atualiza o pedido atual — faz merge do item recebido
+            setPedidoAtual(prev => {
+                if (!prev) return prev;
+
+                const novosItens = (prev.itens || []).map(item => {
+                    if (item.id === data.item.id) {
+                        return {
+                            ...item,
+                            status_kds: data.item.status_kds,
+                        };
+                    }
+                    return item;
+                });
+
+                return {
+                    ...prev,
+                    itens: novosItens,
+                    total: data.pedido?.total ?? prev.total,
+                };
+            });
+
+            // Auto-limpa flash após 4s
+            if (eventoTimerRef.current) clearTimeout(eventoTimerRef.current);
+            eventoTimerRef.current = setTimeout(() => {
+                setUltimoEvento(null);
+                eventoTimerRef.current = null;
+            }, 4000);
+        });
+
+        return () => {
+            channel.stopListening('.item.status.changed');
+            unsubscribeMesaQR(codigo);
+            if (eventoTimerRef.current) {
+                clearTimeout(eventoTimerRef.current);
+            }
+        };
+    }, [codigo]);
 
     // Captura o evento de "instalar app" do navegador. Mostra um banner
     // discreto sugerindo "Adicionar à Tela Inicial" para o cliente abrir
@@ -331,11 +448,31 @@ export default function CardapioQR({ mesa, empresa, categorias, pedidoAberto, co
                 </div>
             </header>
 
-            {/* Mensagem Toast */}
-            {mensagem && (
+            {/* Mensagem Toast */}                {mensagem && (
                 <div className="fixed top-20 left-4 right-4 z-50 max-w-lg mx-auto">
                     <div className="bg-green-500 text-white px-4 py-3 rounded-xl shadow-lg text-center font-medium animate-fade-in">
                         {mensagem}
+                    </div>
+                </div>
+            )}
+
+            {/* Flash de evento em tempo real */}
+            {ultimoEvento && (
+                <div className="fixed top-24 left-4 right-4 z-50 max-w-lg mx-auto">
+                    <div className={`px-4 py-3 rounded-xl shadow-lg text-center font-medium animate-slide-down ${
+                        ultimoEvento.acao === 'pronto' ? 'bg-green-500 text-white' :
+                        ultimoEvento.acao === 'em_preparo' ? 'bg-blue-500 text-white' :
+                        ultimoEvento.acao === 'servido' ? 'bg-gray-600 text-white' :
+                        'bg-cobalt-500 text-white'
+                    }`}>
+                        <div className="flex items-center justify-center gap-2">
+                            {ultimoEvento.acao === 'pronto' && <Volume2 className="w-5 h-5" />}
+                            {ultimoEvento.acao === 'servido' && <CheckCircle className="w-5 h-5" />}
+                            <span className="font-bold">
+                                {ultimoEvento.quantidade}x {ultimoEvento.itemNome}
+                            </span>
+                            <span className="opacity-90">— {ultimoEvento.label}</span>
+                        </div>
                     </div>
                 </div>
             )}
@@ -461,39 +598,29 @@ export default function CardapioQR({ mesa, empresa, categorias, pedidoAberto, co
                     );
                 })()}
 
-                {/* Pedido Atual */}
+                {/* Timeline — Acompanhamento em Tempo Real */}
                 {pedidoAtual && (
-                    <div className="mt-6 bg-white rounded-xl shadow-sm p-4">
-                        <div className="flex items-center gap-2 mb-3">
-                            <Receipt className="w-5 h-5 text-cobalt-600" />
-                            <h3 className="font-bold text-gray-800">Seu Pedido</h3>
-                            <span className="ml-auto text-sm text-gray-500">
-                                #{pedidoAtual.numero}
-                            </span>
-                        </div>
-                        <div className="space-y-2">
-                            {pedidoAtual.itens?.map((item) => (
-                                <div key={item.id} className="flex items-center justify-between text-sm">
-                                    <span className="text-gray-700">
-                                        {item.quantidade}x {item.item?.nome}
-                                    </span>
-                                    <span className={`px-2 py-1 rounded-full text-xs ${
-                                        item.status_kds === 'pronto' ? 'bg-green-100 text-green-700' :
-                                        item.status_kds === 'em_preparo' ? 'bg-yellow-100 text-yellow-700' :
-                                        'bg-gray-100 text-gray-600'
-                                    }`}>
-                                        {item.status_kds === 'pronto' ? 'Pronto' :
-                                         item.status_kds === 'em_preparo' ? 'Preparando' :
-                                         'Pendente'}
-                                    </span>
+                    <div className="mt-6 space-y-4">
+                        <OrderTimeline
+                            itens={pedidoAtual.itens || []}
+                            onStatusChange={(novoStatus, antigoStatus) => {
+                                // Toca som quando o pedido todo atinge 'pronto'
+                                if (novoStatus === 'pronto' && antigoStatus !== 'pronto') {
+                                    playNotificationSound();
+                                }
+                            }}
+                        />
+
+                        <div className="bg-white rounded-xl shadow-sm p-4">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <Receipt className="w-5 h-5 text-cobalt-600" />
+                                    <span className="font-semibold text-gray-800">Total</span>
                                 </div>
-                            ))}
-                        </div>
-                        <div className="mt-3 pt-3 border-t flex items-center justify-between">
-                            <span className="font-semibold text-gray-800">Total</span>
-                            <span className="font-bold text-cobalt-600">
-                                R$ {Number(pedidoAtual.total).toFixed(2)}
-                            </span>
+                                <span className="font-bold text-lg text-cobalt-600">
+                                    R$ {Number(pedidoAtual.total).toFixed(2)}
+                                </span>
+                            </div>
                         </div>
                     </div>
                 )}

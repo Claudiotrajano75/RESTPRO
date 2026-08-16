@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Helpers\ConfigHelper;
 use App\Helpers\EmpresaHelper;
+use App\Models\ContaPagar;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
 use Carbon\Carbon;
@@ -40,13 +41,29 @@ class DreController extends Controller
 
         $comissaoGarcons = $faturamentoBruto * ConfigHelper::comissaoGarcomFracao();
 
-        $lucroBruto = $faturamentoBruto - $custoProdutos;
-        $lucroLiquido = $lucroBruto;
+        // Despesas operacionais reais (contas pagas no período)
+        $despesasOperacionais = ContaPagar::pagas()
+            ->whereBetween('pago_em', [$dataInicio->toDateString(), $dataFim->toDateString()])
+            ->sum('valor');
+
+        // Despesas por categoria para o gráfico
+        $despesasPorCategoria = ContaPagar::pagas()
+            ->whereBetween('pago_em', [$dataInicio->toDateString(), $dataFim->toDateString()])
+            ->select('categoria', DB::raw('SUM(valor) as total'))
+            ->groupBy('categoria')
+            ->get()
+            ->map(fn($item) => [
+                'categoria' => $item->categoria,
+                'total'     => (float) $item->total,
+            ]);
+
+        $lucroBruto   = $faturamentoBruto - $custoProdutos;
+        $lucroLiquido = $lucroBruto - $despesasOperacionais - $comissaoGarcons;
 
         $vendasPorDia = $this->getVendasPorDia($dataInicio, $dataFim);
         $vendasPorMes = $this->getVendasPorMes($ano);
         $custosPorMes = $this->getCustosPorMes($ano);
-        $lucroPorMes = $this->getLucroPorMes($ano);
+        $lucroPorMes  = $this->getLucroPorMes($ano);
 
         $anosDisponiveis = range(now()->year, now()->year - 5);
         $mesesDisponiveis = [
@@ -58,24 +75,26 @@ class DreController extends Controller
         return inertia('Dre/Index', [
             'empresa' => EmpresaHelper::getAll(),
             'dre' => [
-                'faturamento_bruto' => (float) $faturamentoBruto,
-                'taxa_servico' => (float) $taxaServicoTotal,
-                'custo_produtos' => (float) $custoProdutos,
-                'comissao_garcons' => (float) $comissaoGarcons,
-                'lucro_bruto' => (float) $lucroBruto,
-                'lucro_liquido' => (float) $lucroLiquido,
-                'quantidade_pedidos' => (int) $quantidadePedidos,
-                'ticket_medio' => (float) $ticketMedio,
-                'margem_lucro' => $faturamentoBruto > 0 ? ($lucroBruto / $faturamentoBruto) * 100 : 0,
-                'comissao_percentual' => ConfigHelper::comissaoGarcomPercentual(),
+                'faturamento_bruto'       => (float) $faturamentoBruto,
+                'taxa_servico'            => (float) $taxaServicoTotal,
+                'custo_produtos'          => (float) $custoProdutos,
+                'comissao_garcons'        => (float) $comissaoGarcons,
+                'despesas_operacionais'   => (float) $despesasOperacionais,
+                'lucro_bruto'             => (float) $lucroBruto,
+                'lucro_liquido'           => (float) $lucroLiquido,
+                'quantidade_pedidos'      => (int) $quantidadePedidos,
+                'ticket_medio'            => (float) $ticketMedio,
+                'margem_lucro'            => $faturamentoBruto > 0 ? ($lucroLiquido / $faturamentoBruto) * 100 : 0,
+                'comissao_percentual'     => ConfigHelper::comissaoGarcomPercentual(),
+                'despesas_por_categoria'  => $despesasPorCategoria,
             ],
-            'vendasPorDia' => $vendasPorDia,
-            'vendasPorMes' => $vendasPorMes,
-            'custosPorMes' => $custosPorMes,
-            'lucroPorMes' => $lucroPorMes,
-            'anoSelecionado' => (int) $ano,
-            'mesSelecionado' => $mes ? (int) $mes : null,
-            'anosDisponiveis' => $anosDisponiveis,
+            'vendasPorDia'     => $vendasPorDia,
+            'vendasPorMes'     => $vendasPorMes,
+            'custosPorMes'     => $custosPorMes,
+            'lucroPorMes'      => $lucroPorMes,
+            'anoSelecionado'   => (int) $ano,
+            'mesSelecionado'   => $mes ? (int) $mes : null,
+            'anosDisponiveis'  => $anosDisponiveis,
             'mesesDisponiveis' => $mesesDisponiveis,
         ]);
     }

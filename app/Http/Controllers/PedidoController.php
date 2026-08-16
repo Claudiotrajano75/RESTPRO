@@ -11,7 +11,12 @@ class PedidoController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Pedido::with(['mesa', 'itens.item'])->orderBy('created_at', 'desc');
+        $query = Pedido::with(['mesa', 'itens.item', 'garcom', 'pagamentos'])->orderBy('created_at', 'desc');
+
+        // Se não houver filtros específicos, traz apenas os pedidos de hoje
+        if (!$request->filled('busca') && !$request->filled('data_inicio') && !$request->filled('data_fim')) {
+            $query->whereDate('created_at', now()->format('Y-m-d'));
+        }
 
         if ($request->filled('busca')) {
             $busca = $request->busca;

@@ -1,7 +1,8 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useState, useEffect, useCallback } from 'react';
-import { Search, Clock, ChefHat, DollarSign, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
+import { Search, Clock, ChefHat, DollarSign, ChevronDown, ChevronUp, Calendar, Printer, XCircle, CheckCircle } from 'lucide-react';
+import { imprimirCupom } from '@/utils/impressao';
 
 export default function PedidosIndex({ auth, pedidos, filtros = {} }) {
     const [filter, setFilter] = useState(filtros.status || 'Todos');
@@ -11,6 +12,8 @@ export default function PedidosIndex({ auth, pedidos, filtros = {} }) {
     const [pagina, setPagina] = useState(1);
     const [pedidoExpandido, setPedidoExpandido] = useState(null);
     const itensPorPagina = 10;
+    
+    const { empresa } = usePage().props;
 
     const aplicarFiltros = useCallback((params) => {
         router.get(route('pedidos.index'), {
@@ -59,6 +62,39 @@ export default function PedidosIndex({ auth, pedidos, filtros = {} }) {
         });
     };
 
+    const handleReimprimir = async (pedido) => {
+        try {
+            const resp = await fetch(route('impressao.conta'), {
+                method: 'POST',
+                headers: { 
+                    'Content-Type': 'application/json', 
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content 
+                },
+                body: JSON.stringify({ pedido_id: pedido.id, tipo: 'comprovante' }),
+            });
+            const data = await resp.json();
+
+            if (!data.sucesso) {
+                // Sem impressora de rede — abre janela do navegador como fallback
+                const pagamento = pedido.pagamentos?.[0];
+                imprimirCupom('comprovante', pedido, pedido.mesa, empresa, {
+                    subtotal: parseFloat(pedido.total) - parseFloat(pedido.taxa_servico || 0) + parseFloat(pedido.desconto || 0),
+                    taxaServico: parseFloat(pedido.taxa_servico || 0),
+                    desconto: parseFloat(pedido.desconto || 0),
+                    total: parseFloat(pedido.total),
+                    formaPagamento: pagamento?.forma_pagamento || 'N/A',
+                    valorRecebido: pagamento?.valor || pedido.total,
+                    troco: 0
+                });
+            } else {
+                alert('Impressao enviada com sucesso para a impressora de rede!');
+            }
+        } catch (error) {
+            console.error('Erro ao reimprimir:', error);
+            alert('Erro ao comunicar com o servidor de impressao.');
+        }
+    };
+
     const formatarData = (data) => {
         if (!data) return '-';
         return new Date(data).toLocaleString('pt-BR', { 
@@ -73,17 +109,30 @@ export default function PedidosIndex({ auth, pedidos, filtros = {} }) {
         const cores = {
             'pendente': 'bg-yellow-100 text-yellow-700 border-yellow-200',
             'em_preparo': 'bg-blue-100 text-blue-700 border-blue-200',
-            'servido': 'bg-green-100 text-green-700 border-green-200',
-            'pago': 'bg-gray-100 text-gray-700 border-gray-200',
+            'servido': 'bg-emerald-100 text-emerald-700 border-emerald-200',
+            'pago': 'bg-green-100 text-green-700 border-green-200',
+            'cancelado': 'bg-red-100 text-red-700 border-red-200',
         };
         const labels = {
             'pendente': 'Pendente',
             'em_preparo': 'Em Preparo',
             'servido': 'Servido',
             'pago': 'Pago',
+            'cancelado': 'Cancelado',
         };
+        const Icones = {
+            'pendente': Clock,
+            'em_preparo': ChefHat,
+            'servido': CheckCircle,
+            'pago': CheckCircle,
+            'cancelado': XCircle,
+        };
+        
+        const Icon = Icones[status] || Clock;
+
         return (
-            <span className={`px-2 py-0.5 rounded text-xs font-medium border ${cores[status] || cores.pendente}`}>
+            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border ${cores[status] || cores.pendente}`}>
+                <Icon className="w-3.5 h-3.5" />
                 {labels[status] || status}
             </span>
         );
@@ -212,6 +261,7 @@ export default function PedidosIndex({ auth, pedidos, filtros = {} }) {
                             <tr>
                                 <th className="text-left px-4 py-2 font-medium text-gray-500">#ID</th>
                                 <th className="text-left px-4 py-2 font-medium text-gray-500">Mesa</th>
+                                <th className="text-left px-4 py-2 font-medium text-gray-500">Comanda</th>
                                 <th className="text-left px-4 py-2 font-medium text-gray-500">Tipo</th>
                                 <th className="text-left px-4 py-2 font-medium text-gray-500">Itens</th>
                                 <th className="text-left px-4 py-2 font-medium text-gray-500">Total</th>
@@ -233,22 +283,36 @@ export default function PedidosIndex({ auth, pedidos, filtros = {} }) {
                                         <tr key={pedido.id} className="hover:bg-gray-50">
                                             <td className="px-4 py-2 font-mono text-xs">{pedido.id?.slice(-6)}</td>
                                             <td className="px-4 py-2">{pedido.mesa?.numero_mesa || '-'}</td>
+                                            <td className="px-4 py-2">
+                                                {pedido.comanda_nome || (pedido.comanda_numero > 1 ? `Comanda ${pedido.comanda_numero}` : '-')}
+                                            </td>
                                             <td className="px-4 py-2 capitalize">{pedido.tipo || 'mesa'}</td>
                                             <td className="px-4 py-2">{pedido.itens?.length || 0} itens</td>
                                             <td className="px-4 py-2 font-medium">R$ {parseFloat(pedido.total || 0).toFixed(2)}</td>
                                             <td className="px-4 py-2">{statusBadge(pedido.status)}</td>
                                             <td className="px-4 py-2 text-gray-500 text-xs">{formatarData(pedido.created_at)}</td>
                                             <td className="px-4 py-2 text-center">
-                                                <button
-                                                    onClick={() => setPedidoExpandido(pedidoExpandido === pedido.id ? null : pedido.id)}
-                                                    className="p-1 hover:bg-gray-100 rounded"
-                                                >
-                                                    {pedidoExpandido === pedido.id ? (
-                                                        <ChevronUp className="w-4 h-4 text-gray-600" />
-                                                    ) : (
-                                                        <ChevronDown className="w-4 h-4 text-gray-600" />
+                                                <div className="flex items-center justify-center gap-1">
+                                                    {pedido.status === 'pago' && (
+                                                        <button
+                                                            onClick={() => handleReimprimir(pedido)}
+                                                            className="p-1 hover:bg-gray-100 rounded text-blue-600"
+                                                            title="Reimprimir Comprovante"
+                                                        >
+                                                            <Printer className="w-4 h-4" />
+                                                        </button>
                                                     )}
-                                                </button>
+                                                    <button
+                                                        onClick={() => setPedidoExpandido(pedidoExpandido === pedido.id ? null : pedido.id)}
+                                                        className="p-1 hover:bg-gray-100 rounded"
+                                                    >
+                                                        {pedidoExpandido === pedido.id ? (
+                                                            <ChevronUp className="w-4 h-4 text-gray-600" />
+                                                        ) : (
+                                                            <ChevronDown className="w-4 h-4 text-gray-600" />
+                                                        )}
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
                                         {pedidoExpandido === pedido.id && (
@@ -265,15 +329,28 @@ export default function PedidosIndex({ auth, pedidos, filtros = {} }) {
                                                             </thead>
                                                             <tbody className="divide-y">
                                                                 {pedido.itens?.map(item => (
-                                                                    <tr key={item.id}>
+                                                                    <tr key={item.id} className={item.cancelado_em ? 'bg-red-50' : ''}>
                                                                         <td className="px-3 py-1.5">
-                                                                            <span className="font-medium">{item.item?.nome}</span>
+                                                                            <span className={`font-medium ${item.cancelado_em ? 'line-through text-gray-400' : ''}`}>
+                                                                                {item.item?.nome}
+                                                                            </span>
+                                                                            {item.cancelado_em && (
+                                                                                <span className="ml-2 text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded font-bold uppercase">
+                                                                                    Cancelado
+                                                                                </span>
+                                                                            )}
                                                                             {item.observacoes && (
-                                                                                <span className="ml-2 text-xs text-orange-600">({item.observacoes})</span>
+                                                                                <span className={`ml-2 text-xs ${item.cancelado_em ? 'text-gray-400' : 'text-orange-600'}`}>
+                                                                                    ({item.observacoes})
+                                                                                </span>
                                                                             )}
                                                                         </td>
-                                                                        <td className="px-3 py-1.5 text-center">{item.quantidade}</td>
-                                                                        <td className="px-3 py-1.5 text-right">R$ {parseFloat(item.valor_total || 0).toFixed(2)}</td>
+                                                                        <td className={`px-3 py-1.5 text-center ${item.cancelado_em ? 'text-gray-400' : ''}`}>
+                                                                            {item.quantidade}
+                                                                        </td>
+                                                                        <td className={`px-3 py-1.5 text-right ${item.cancelado_em ? 'text-gray-400' : ''}`}>
+                                                                            R$ {parseFloat(item.valor_total || 0).toFixed(2)}
+                                                                        </td>
                                                                     </tr>
                                                                 ))}
                                                             </tbody>

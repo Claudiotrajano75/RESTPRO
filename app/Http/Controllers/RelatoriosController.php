@@ -14,6 +14,25 @@ use Inertia\Inertia;
 
 class RelatoriosController extends Controller
 {
+    /**
+     * Retorna a query base de garcons da empresa do usuario logado.
+     * Usado pelos relatorios para evitar vazar garcons de outras empresas
+     * (User nao usa Tenantable para nao quebrar o login).
+     */
+    private function garconsDaEmpresa()
+    {
+        $empresaId = auth()->user()?->empresa_id;
+
+        $query = User::where('is_garcom', true);
+
+        // Super admin (sem empresa_id) ve todos. Operador comum filtra.
+        if ($empresaId) {
+            $query->where('empresa_id', $empresaId);
+        }
+
+        return $query;
+    }
+
     public function index(Request $request)
     {
         $periodo = $request->get('periodo', 'mes');
@@ -122,7 +141,7 @@ class RelatoriosController extends Controller
 
         $comissaoFracao = ConfigHelper::comissaoGarcomFracao();
 
-        $comissaoGarcons = User::where('is_garcom', true)
+        $comissaoGarcons = $this->garconsDaEmpresa()
             ->get()
             ->map(function ($user) use ($dataInicio, $comissaoFracao) {
                 $pedidosData = Pedido::where('garcom_id', $user->id)
@@ -255,7 +274,7 @@ class RelatoriosController extends Controller
         $dataFim = $request->get('data_fim', now()->format('Y-m-d'));
         $comissaoFracao = ConfigHelper::comissaoGarcomFracao();
 
-        $garcons = User::where('is_garcom', true)
+        $garcons = $this->garconsDaEmpresa()
             ->withCount(['atendimentos' => function ($query) use ($dataInicio, $dataFim) {
                 $query->whereBetween('created_at', [
                     Carbon::parse($dataInicio)->startOfDay(),
@@ -507,7 +526,7 @@ public function garconsPdf(Request $request)
         $comissaoFracao = ConfigHelper::comissaoGarcomFracao();
         $comissaoPercentual = ConfigHelper::comissaoGarcomPercentual();
 
-        $garcons = User::where('is_garcom', true)
+        $garcons = $this->garconsDaEmpresa()
             ->get()
             ->map(function ($garcom) use ($dataInicio, $dataFim, $comissaoFracao) {
                 $vendas = Pedido::where('garcom_id', $garcom->id)

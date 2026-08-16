@@ -4,7 +4,7 @@ import {
     Users, Clock, ChefHat, Wine, CheckCircle, Bell, 
     RefreshCw, UtensilsCrossed, AlertCircle, Eye, Volume2
 } from 'lucide-react';
-import { subscribeKds, unsubscribeKds } from '@/utils/realtime';
+import { subscribeItemPronto, unsubscribeItemPronto } from '@/utils/realtime';
 
 export default function Painel({ mesas, pedidosProntos, stats }) {
     const { props } = usePage();
@@ -13,6 +13,8 @@ export default function Painel({ mesas, pedidosProntos, stats }) {
     const [mesaSelecionada, setMesaSelecionada] = useState(null);
     const [totalProntos, setTotalProntos] = useState(0);
     const [novoPedido, setNovoPedido] = useState(null);
+    const [badgeCount, setBadgeCount] = useState(0);
+    const badgeRef = useRef(0);
 
     useEffect(() => {
         const timer = setInterval(() => {
@@ -21,22 +23,19 @@ export default function Painel({ mesas, pedidosProntos, stats }) {
         return () => clearInterval(timer);
     }, []);
 
+    // Escuta itens prontos no canal dedicado do garçom
     useEffect(() => {
-        const channel = subscribeKds(empresaId, 'cozinha');
-        if (!channel) return;
-
-        channel.listen('.pedido.atualizado', (data) => {
-            if (data.acao === 'pronto') {
-                playNotificationSound();
-                setNovoPedido(data);
-                setTimeout(() => setNovoPedido(null), 3000);
-                router.reload({ only: ['mesas', 'pedidosProntos'] });
-            }
+        subscribeItemPronto(empresaId, (data) => {
+            playNotificationSound();
+            setNovoPedido(data);
+            badgeRef.current += 1;
+            setBadgeCount(badgeRef.current);
+            setTimeout(() => setNovoPedido(null), 3000);
+            router.reload({ only: ['mesas', 'pedidosProntos'] });
         });
 
         return () => {
-            channel.stopListening('.pedido.atualizado');
-            unsubscribeKds(empresaId, 'cozinha');
+            unsubscribeItemPronto(empresaId);
         };
     }, [empresaId]);
 
@@ -114,7 +113,7 @@ export default function Painel({ mesas, pedidosProntos, stats }) {
                         <div>
                             <div className="font-bold text-xl">ITEM PRONTO!</div>
                             <div className="text-sm opacity-90">
-                                Mesa {novoPedido.mesa_numero} - {novoPedido.item?.quantidade}x {novoPedido.item?.nome}
+                                Mesa {novoPedido.pedido?.mesa_numero} - {novoPedido.item?.quantidade}x {novoPedido.item?.nome}
                             </div>
                         </div>
                     </div>
@@ -141,12 +140,17 @@ export default function Painel({ mesas, pedidosProntos, stats }) {
                                 <div className="text-2xl font-bold text-cobalt-400">{stats?.mesas_ocupadas || 0}</div>
                                 <div className="text-xs text-gray-400">Mesas Ocupadas</div>
                             </div>
-                            <div className={`px-4 py-2 rounded-lg text-center ${totalPronto > 0 ? 'bg-green-600 animate-pulse' : 'bg-gray-600'}`}>
+                            <div className={`px-4 py-2 rounded-lg text-center relative ${totalPronto > 0 ? 'bg-green-600 animate-pulse' : 'bg-gray-600'}`}>
                                 <div className="text-2xl font-bold text-green-400 flex items-center gap-2">
-                                    <Bell className="w-5 h-5" />
+                                    <Bell className={`w-5 h-5 ${badgeCount > 0 ? 'animate-bounce' : ''}`} />
                                     {totalPronto}
                                 </div>
                                 <div className="text-xs text-green-200">Prontos para Servir</div>
+                                {badgeCount > 0 && (
+                                    <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center animate-bounce shadow-lg">
+                                        {badgeCount > 9 ? '9+' : badgeCount}
+                                    </span>
+                                )}
                             </div>
                         </div>
 
@@ -157,7 +161,11 @@ export default function Painel({ mesas, pedidosProntos, stats }) {
                         </div>
 
                         <button
-                            onClick={() => router.reload({ only: ['mesas', 'pedidosProntos'] })}
+                            onClick={() => {
+                                setBadgeCount(0);
+                                badgeRef.current = 0;
+                                router.reload({ only: ['mesas', 'pedidosProntos'] });
+                            }}
                             className="p-3 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
                         >
                             <RefreshCw className="w-5 h-5" />

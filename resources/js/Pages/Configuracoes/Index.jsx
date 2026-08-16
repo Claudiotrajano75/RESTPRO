@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useConfirm } from '@/Components/ConfirmModal';
 import { Head, router, usePage } from '@inertiajs/react';
 import DashboardLayout from '@/Layouts/DashboardLayout';
 import { Save, Building2, MapPin, Share2, Clock, Printer, Database, Users, Plus, Trash2, Edit2, Download, Image as ImageIcon, Check, X, FileText, CreditCard, Zap, Palette, ShieldCheck, AlertTriangle } from 'lucide-react';
@@ -126,7 +127,11 @@ export default function ConfiguracoesIndex({ auth, configs, usuarios }) {
             router.post(route('configuracoes.usuarios.criar'), payload, { onSuccess: () => setUsuarioModal({ open: false, edit: null, nome: '', email: '', password: '', role: 'admin', codigo_garcom: '', ativo: true }) });
         }
     };
-    const excluirUsuario = (id) => { if (confirm('Tem certeza?')) router.delete(route('configuracoes.usuarios.excluir', id)); };
+    const confirm = useConfirm();
+    const excluirUsuario = async (id) => {
+        const ok = await confirm({ title: 'Excluir Usuário', message: 'Tem certeza que deseja excluir este usuário?', confirmText: 'Excluir', variant: 'danger' });
+        if (ok) router.delete(route('configuracoes.usuarios.excluir', id));
+    };
 
     return (
         <DashboardLayout>

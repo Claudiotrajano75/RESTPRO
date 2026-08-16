@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -20,6 +21,14 @@ class User extends Authenticatable
         'is_garcom',
         'ativo',
         'empresa_id',
+        'role',
+    ];
+
+    protected $casts = [
+        'email_verified_at' => 'datetime',
+        'password' => 'hashed',
+        'ativo' => 'boolean',
+        'is_garcom' => 'boolean',
     ];
 
     protected $hidden = [
@@ -45,14 +54,34 @@ class User extends Authenticatable
         return $this->hasMany(Atendimento::class, 'garcom_id');
     }
 
-    public function empresa(): BelongsToRelation
+    public function empresa(): BelongsTo
     {
         return $this->belongsTo(Empresa::class);
     }
 
+    public function isSuperAdmin(): bool
+    {
+        return $this->role === 'super_admin';
+    }
+
     public function isAdminGeral(): bool
     {
-        return is_null($this->empresa_id);
+        return $this->role === 'super_admin' || is_null($this->empresa_id);
+    }
+
+    public function isAdmin(): bool
+    {
+        return in_array($this->role, ['super_admin', 'admin']);
+    }
+
+    public function isGerente(): bool
+    {
+        return $this->role === 'gerente';
+    }
+
+    public function isGarcom(): bool
+    {
+        return $this->role === 'garcom' || $this->is_garcom;
     }
 
     public function scopesGlobalEmpresa($query, ?int $empresaId = null): Builder

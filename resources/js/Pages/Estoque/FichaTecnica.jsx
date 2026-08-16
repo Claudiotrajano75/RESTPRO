@@ -1,6 +1,7 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
 import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
+import { useConfirm } from '@/Components/ConfirmModal';
 import { 
     ChefHat, Plus, Trash2, Scale, Calculator, 
     ArrowLeft, Edit2
@@ -40,8 +41,16 @@ export default function FichaTecnica({ auth, fichas, produtos, ingredientes }) {
         });
     };
 
-    const handleRemoveIngredient = (ficha) => {
-        if (confirm('Remover este ingrediente da ficha técnica?')) {
+    const confirm = useConfirm();
+
+    const handleRemoveIngredient = async (ficha) => {
+        const confirmed = await confirm({
+            title: 'Remover Ingrediente',
+            message: 'Remover este ingrediente da ficha técnica?',
+            confirmText: 'Remover',
+            variant: 'danger',
+        });
+        if (confirmed) {
             router.delete(route('ficha.tecnica.destroy', ficha.id), {
                 onSuccess: () => router.reload({ only: ['fichas'] })
             });

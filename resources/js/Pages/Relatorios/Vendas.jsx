@@ -171,7 +171,7 @@ export default function Vendas({ pedidos, filtros, totais }) {
                                             {pedido.status}
                                         </td>
                                         <td className="px-4 py-3 text-sm text-right text-gray-900">
-                                            {formatarValor(pedido.total - (pedido.taxa_servico || 0))}
+                                            {formatarValor(parseFloat(pedido.total || 0) - parseFloat(pedido.taxa_servico || 0) + parseFloat(pedido.desconto || 0))}
                                         </td>
                                         <td className="px-4 py-3 text-sm text-right text-gray-600">
                                             {formatarValor(pedido.taxa_servico || 0)}

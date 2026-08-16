@@ -3,6 +3,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { ArrowLeft, ShoppingCart, Trash2, CheckCircle, Search, Receipt, DollarSign, ArrowRightLeft, X, Armchair, AlertTriangle, Edit3, MessageSquare, Plus, Minus, Printer, XCircle } from 'lucide-react';
 import FechamentoModal from '@/Components/FechamentoModal';
 import ComandaPrintModal from '@/Components/ComandaPrintModal';
+import { imprimirCupom } from '../../utils/impressao';
 
 const MODIFICACOES_RAPIDAS = [
     'Sem cebola',
@@ -17,8 +18,35 @@ const MODIFICACOES_RAPIDAS = [
     'Ao ponto',
 ];
 
-export default function PDVIndex({ mesa, pedido, cardapio, categorias }) {
+export default function PDVIndex({ mesa, pedido, pedidos: todasComandas, cardapio, categorias }) {
     const { props } = usePage();
+    // Seletor de comanda ativa (para múltiplas comandas)
+    const [activePedidoId, setActivePedidoId] = useState(pedido?.id);
+    // A comanda atualmente exibida no painel direito
+    const activePedido = todasComandas?.find(p => p.id === activePedidoId) || pedido;
+
+    // ── Estado local para respostas JSON (evita reload completo da página) ──
+    const [pedidoItens, setPedidoItens] = useState(activePedido?.itens || []);
+
+    // Sincroniza estado local quando troca de comanda
+    useEffect(() => {
+        setPedidoItens(activePedido?.itens || []);
+    }, [activePedidoId, activePedido?.id]);
+
+    // Atualiza estado local a partir de resposta JSON do servidor
+    const atualizarPedidoLocal = (data) => {
+        if (data?.pedido) {
+            setPedidoItens(data.pedido.itens || []);
+        }
+    };
+
+    const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.content;
+    const headersJson = () => ({
+        'Content-Type': 'application/json',
+        'X-CSRF-TOKEN': csrfToken(),
+        'Accept': 'application/json',
+    });
+
     const [searchTerm, setSearchTerm] = useState('');
     const [activeCategory, setActiveCategory] = useState('Todos');
     const [moveModal, setMoveModal] = useState({ open: false });
@@ -47,43 +75,147 @@ const cancelarPedido = async () => {
         cancelarPedido();
     };
 
+    // Impressão térmica via servidor (para impressora de rede)
+    const [imprimindoConferencia, setImprimindoConferencia] = useState(false);
+    const [imprimindoComanda, setImprimindoComanda] = useState(false);
+
+    const handleImprimirConferencia = async () => {
+        if (itensSemCancelamento.length === 0) return;
+        setImprimindoConferencia(true);
+        const { empresa } = props;
+        const taxaAtiva = empresa?.taxa_servico_ativa_padrao ?? true;
+        const percTaxa = parseFloat(empresa?.taxa_servico ?? 10) / 100;
+        const taxaCalculada = taxaAtiva ? subtotalAtivo * percTaxa : 0;
+        
+        const couvertAtivo = empresa?.couvert_ativo ?? false;
+        const couvertCalculado = couvertAtivo ? parseFloat(empresa?.couvert_valor ?? 0) : 0;
+        
+        const totalCalculado = subtotalAtivo + taxaCalculada + couvertCalculado;
+
+        try {
+            const resp = await fetch(route('impressao.conta'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content,
+                },
+                body: JSON.stringify({ pedido_id: activePedido.id }),
+            });
+            const data = await resp.json();
+            if (!data.sucesso) {
+                // Fallback: impressão no browser se impressora não configurada
+                imprimirCupom('conferencia', activePedido, mesa, props.empresa, {
+                    subtotal: subtotalAtivo, taxaServico: taxaCalculada, couvert: couvertCalculado, desconto: 0, total: totalCalculado
+                });
+            }
+        } catch {
+            // Fallback: impressão no browser
+            imprimirCupom('conferencia', activePedido, mesa, props.empresa, {
+                subtotal: subtotalAtivo, taxaServico: taxaCalculada, couvert: couvertCalculado, desconto: 0, total: totalCalculado
+            });
+        } finally {
+            setImprimindoConferencia(false);
+        }
+    };
+
+    const handleImprimirComandaSetor = async () => {
+        if (itensSemCancelamento.length === 0) return;
+        setImprimindoComanda(true);
+        try {
+            const resp = await fetch(route('impressao.comanda'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content,
+                },
+                body: JSON.stringify({ pedido_id: activePedido.id }),
+            });
+            const data = await resp.json();
+            if (!data.sucesso) {
+                alert('⚠️ Nenhuma impressora de setor configurada. Acesse Configurações → Impressoras.');
+            }
+        } catch {
+            alert('Erro ao conectar com a impressora.');
+        } finally {
+            setImprimindoComanda(false);
+        }
+    };
+
     // Filter products
     const filteredProducts = cardapio.filter(item => {
-        const matchesSearch = item.nome.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesCategory = activeCategory === 'Todos' || item.categoria === activeCategory;
+        const termo = searchTerm.toLowerCase();
+        const matchesSearch = 
+            item.nome.toLowerCase().includes(termo) ||
+            (item.codigo && item.codigo.toLowerCase().includes(termo));
+        const catNome = item.categoria?.nome || item.categoria || '';
+        const matchesCategory = activeCategory === 'Todos' || 
+            (catNome && activeCategory && catNome.toLowerCase().trim() === activeCategory.toLowerCase().trim());
         return matchesSearch && matchesCategory;
     });
 
-    // Subtotal calculations
-    const taxaServico = pedido.total * 0.1;
-    const totalComTaxa = parseFloat(pedido.total) + taxaServico;
+    // Subtotal calculations — usa estado local (sem reload da página)
+    const itensSemCancelamento = pedidoItens.filter(i => !i.cancelado_em) || [];
+    const subtotalAtivo = itensSemCancelamento.reduce((acc, i) => acc + parseFloat(i.valor_total), 0);
+    
+    // Only used to display on screen if needed, actual calculations for print happen above
+    const taxaServico = (props.empresa?.taxa_servico_ativa_padrao !== false) 
+        ? subtotalAtivo * (parseFloat(props.empresa?.taxa_servico ?? 10) / 100) 
+        : 0;
+    const couvertAtivo = props.empresa?.couvert_ativo ?? false;
+    const couvertCalculado = couvertAtivo ? parseFloat(props.empresa?.couvert_valor ?? 0) : 0;
+    const totalComTaxa = subtotalAtivo + taxaServico + couvertCalculado;
 
     // Actions
     const openAddItemModal = (produto) => {
         setAddItemModal({ open: true, produto, quantidade: 1, modificacao: '' });
     };
 
-    const handleAddItem = () => {
+    const handleAddItem = async () => {
         if (!addItemModal.produto) return;
-        
-        router.post(route('pdv.adicionar', pedido.id), {
-            item_id: addItemModal.produto.id,
-            quantidade: addItemModal.quantidade,
-            observacoes: addItemModal.modificacao
-        }, { 
-            preserveScroll: true,
-            onSuccess: () => setAddItemModal({ open: false, produto: null, quantidade: 1, modificacao: '' })
-        });
+        try {
+            const resp = await fetch(route('pdv.adicionar', pedido.id), {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({
+                    item_id: addItemModal.produto.id,
+                    quantidade: addItemModal.quantidade,
+                    observacoes: addItemModal.modificacao,
+                }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                alert(data.message || 'Erro ao adicionar item');
+                return;
+            }
+            atualizarPedidoLocal(data);
+            setAddItemModal({ open: false, produto: null, quantidade: 1, modificacao: '' });
+        } catch (error) {
+            console.error('Erro:', error);
+            alert('Erro de conexão ao adicionar item');
+        }
     };
 
-    const handleUpdateItemQuantity = (item, delta) => {
+    const handleUpdateItemQuantity = async (item, delta) => {
         const novaQuantidade = item.quantidade + delta;
         if (novaQuantidade <= 0) {
             setRemoveModal({ open: true, item });
-        } else {
-            router.put(route('pdv.update-quantidade', item.id), {
-                quantidade: novaQuantidade
-            }, { preserveScroll: true });
+            return;
+        }
+        try {
+            const resp = await fetch(route('pdv.update-quantidade', item.id), {
+                method: 'PUT',
+                headers: headersJson(),
+                body: JSON.stringify({ quantidade: novaQuantidade }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                alert(data.message || 'Erro ao atualizar quantidade');
+                return;
+            }
+            atualizarPedidoLocal(data);
+        } catch (error) {
+            console.error('Erro:', error);
+            alert('Erro de conexão ao atualizar quantidade');
         }
     };
 
@@ -91,15 +223,25 @@ const cancelarPedido = async () => {
         setEditModificacaoModal({ open: true, item, modificacao: item.observacoes || '' });
     };
 
-    const handleSaveModificacao = () => {
+    const handleSaveModificacao = async () => {
         if (!editModificacaoModal.item) return;
-        
-        router.put(route('pdv.update-item', editModificacaoModal.item.id), {
-            observacoes: editModificacaoModal.modificacao
-        }, { 
-            preserveScroll: true,
-            onSuccess: () => setEditModificacaoModal({ open: false, item: null, modificacao: '' })
-        });
+        try {
+            const resp = await fetch(route('pdv.update-item', editModificacaoModal.item.id), {
+                method: 'PUT',
+                headers: headersJson(),
+                body: JSON.stringify({ observacoes: editModificacaoModal.modificacao }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                alert(data.message || 'Erro ao salvar observação');
+                return;
+            }
+            atualizarPedidoLocal(data);
+            setEditModificacaoModal({ open: false, item: null, modificacao: '' });
+        } catch (error) {
+            console.error('Erro:', error);
+            alert('Erro de conexão ao salvar observação');
+        }
     };
 
     const handleAddModificacaoRapida = (modificacao) => {
@@ -118,31 +260,50 @@ const cancelarPedido = async () => {
         setCancelItemModal({ open: true, item, motivo: '' });
     };
 
-    const confirmCancelItem = () => {
-        if (cancelItemModal.item) {
-            router.post(route('pdv.cancelar-item', cancelItemModal.item.id), {
-                motivo: cancelItemModal.motivo,
-                preserveScroll: true,
-                onSuccess: () => setCancelItemModal({ open: false, item: null, motivo: '' })
+    const confirmCancelItem = async () => {
+        if (!cancelItemModal.item) return;
+        try {
+            const resp = await fetch(route('pdv.cancelar-item', cancelItemModal.item.id), {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({ motivo: cancelItemModal.motivo }),
             });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                alert(data.message || 'Erro ao cancelar item');
+                return;
+            }
+            atualizarPedidoLocal(data);
+            setCancelItemModal({ open: false, item: null, motivo: '' });
+        } catch (error) {
+            console.error('Erro:', error);
+            alert('Erro de conexão ao cancelar item');
         }
     };
 
-    const confirmRemoveItem = () => {
-        if (removeModal.item) {
-            router.post(route('pdv.cancelar-item', removeModal.item.id), {
-                motivo: 'Cancelado pelo operador',
-            }, {
-                preserveScroll: true,
-                onSuccess: () => {
-                    setRemoveModal({ open: false, item: null });
-                }
+    const confirmRemoveItem = async () => {
+        if (!removeModal.item) return;
+        try {
+            const resp = await fetch(route('pdv.cancelar-item', removeModal.item.id), {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({ motivo: 'Cancelado pelo operador' }),
             });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                alert(data.message || 'Erro ao remover item');
+                return;
+            }
+            atualizarPedidoLocal(data);
+            setRemoveModal({ open: false, item: null });
+        } catch (error) {
+            console.error('Erro:', error);
+            alert('Erro de conexão ao remover item');
         }
     };
 
     const handleFaturar = () => {
-        if (pedido.itens.length === 0) {
+        if (itensSemCancelamento.length === 0) {
             alert('A comanda está vazia.');
             return;
         }
@@ -150,7 +311,10 @@ const cancelarPedido = async () => {
     };
 
     const handleFechamentoSucesso = () => {
-        router.visit(route('mesas.index'));
+        setFechamentoModalOpen(false);
+        // O redirect do backend (Inertia) controla a navegação:
+        // - Se ainda há comandas → recarrega o PDV desta mesa
+        // - Se era a última → vai para lista de mesas
     };
 
     const openMoveModal = () => {
@@ -166,23 +330,53 @@ const cancelarPedido = async () => {
         }
     };
 
-    const handleMoveItems = (mesaDestinoId) => {
+    const handleMoveItems = async (mesaDestinoId) => {
         if (selectedItems.length === 0) {
             alert('Selecione pelo menos um item para mover.');
             return;
         }
-        router.post(route('pedidos.mover-itens', pedido.id), {
-            mesa_destino_id: mesaDestinoId,
-            itens: selectedItems,
-        }, {
-            onSuccess: () => {
+        try {
+            const resp = await fetch(route('pedidos.mover-itens', pedido.id), {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({
+                    mesa_destino_id: mesaDestinoId,
+                    itens: selectedItems,
+                }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                alert(data.message || 'Erro ao mover itens');
+                return;
+            }
+            if (data.pedido) {
+                // Ainda restam itens neste pedido → atualiza estado local
+                atualizarPedidoLocal(data);
                 setMoveModal({ open: false });
                 setSelectedItems([]);
+                if (data.message) alert(data.message);
+            } else if (data.redirect) {
+                // Todos os itens foram movidos → redireciona para lista de mesas
+                if (data.message) alert(data.message);
+                router.visit(data.redirect);
             }
-        });
+        } catch (error) {
+            console.error('Erro:', error);
+            alert('Erro de conexão ao mover itens');
+        }
     };
 
     const mesasDisponiveis = (props.mesas || []).filter(m => m.id !== mesa.id && m.status !== 'reservada');
+
+    // Helpers para extrair nome e cor da categoria de forma segura
+    const getCategoriaNome = (item) => {
+        if (item.categoria?.nome) return item.categoria.nome;
+        if (typeof item.categoria === 'string') return item.categoria;
+        return null;
+    };
+    const getCategoriaCor = (item) => {
+        return item.categoria?.cor || '#6B7280';
+    };
 
     // Keyboard Shortcuts
     useEffect(() => {
@@ -201,12 +395,12 @@ const cancelarPedido = async () => {
             <Head title={`PDV - Mesa ${mesa.numero_mesa}`} />
 
             {/* Main Content - Left Panel (Products) */}
-            <div className="flex-1 flex flex-col pt-4 pl-4 pb-4">
+            <div className="flex-1 flex flex-col pt-4 pl-4 pb-4 min-w-0 min-h-0">
                 
                 {/* Header */}
                 <div className="flex items-center justify-between bg-white p-4 rounded-xl shadow-sm mb-4">
                     <div className="flex items-center gap-4">
-                        <button onClick={() => router.visit(route('mesas.index'))} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+                        <button onClick={() => router.post(route('pdv.sair', mesa.id))} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
                             <ArrowLeft className="w-6 h-6 text-gray-600" />
                         </button>
                         <div>
@@ -240,52 +434,97 @@ const cancelarPedido = async () => {
                 <div className="flex gap-2 overflow-x-auto pb-2 mb-2 custom-scrollbar hide-scrollbar">
                     <button 
                         onClick={() => setActiveCategory('Todos')}
-                        className={`px-6 py-2 rounded-full font-medium whitespace-nowrap transition-colors ${activeCategory === 'Todos' ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+                        className={`px-5 py-2 rounded-full font-medium whitespace-nowrap transition-colors ${activeCategory === 'Todos' ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
                     >
                         Todos
                     </button>
                     {categorias.map(cat => (
                         <button 
-                            key={cat}
-                            onClick={() => setActiveCategory(cat)}
-                            className={`px-6 py-2 rounded-full font-medium whitespace-nowrap transition-colors ${activeCategory === cat ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+                            key={cat.id}
+                            onClick={() => setActiveCategory(cat.nome)}
+                            className={`px-4 py-2 rounded-full font-medium whitespace-nowrap transition-colors flex items-center gap-2 ${activeCategory === cat.nome ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
                         >
-                            {cat}
+                            <span 
+                                className="w-3 h-3 rounded-full flex-shrink-0"
+                                style={{ backgroundColor: cat.cor || '#6B7280' }}
+                            />
+                            {cat.nome}
                         </button>
                     ))}
                 </div>
 
-                {/* Products Grid */}
-                <div className="flex-1 overflow-y-auto pr-2 grid grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 content-start">
-                    {filteredProducts.map(produto => (
-                        <button 
-                            key={produto.id}
-                            onClick={() => openAddItemModal(produto)}
-                            className="relative bg-white p-4 rounded-xl shadow-sm hover:shadow-md border border-gray-100 hover:border-cobalt-300 transition-all flex flex-col items-center text-center active:scale-95"
-                        >
-                            {produto.imagem ? (
-                                <img 
-                                    src={`/${produto.imagem}`} 
-                                    alt={produto.nome}
-                                    className="w-16 h-16 object-cover rounded-full mb-3"
-                                />
-                            ) : (
-                                <div className="w-16 h-16 bg-gray-50 rounded-full mb-3 flex items-center justify-center text-xl">
-                                    🍽️
+                {/* Products Grid — scroll container separado do grid para evitar colapso */}
+                <div className="flex-1 min-h-0 overflow-y-auto">
+                    <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 pb-4 content-start">
+                        {filteredProducts.map(produto => (
+                            <div
+                                key={produto.id}
+                                className="bg-white border border-gray-200 flex flex-col overflow-hidden group cursor-pointer hover:shadow-md hover:border-gray-300 transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cobalt-500"
+                                onClick={() => openAddItemModal(produto)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAddItemModal(produto); } }}
+                            >
+                                {/* Imagem com altura fixa — nunca colapsa */}
+                                <div className="relative w-full h-[150px] bg-gray-100 overflow-hidden flex-shrink-0">
+                                    {produto.imagem ? (
+                                        <img
+                                            src={`/${produto.imagem}`}
+                                            alt={produto.nome}
+                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                            loading="lazy"
+                                        />
+                                    ) : (
+                                        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200">
+                                            <svg className="w-10 h-10 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v13m0-13V6a2 2 0 112 2h-2zm0 0V5.5A2.5 2.5 0 109.5 8H12zm-7 4h14M5 12a2 2 0 110-4h14a2 2 0 110 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7" />
+                                            </svg>
+                                        </div>
+                                    )}
+                                    {produto.tipo === 'combo' && (
+                                        <span className="absolute top-1.5 right-1.5 bg-orange-500 text-white text-[9px] font-bold px-1.5 py-0.5">
+                                            COMBO
+                                        </span>
+                                    )}
                                 </div>
-                            )}
-                            {produto.tipo === 'combo' && (
-                                <span className="absolute top-2 right-2 bg-orange-500 text-white text-xs px-2 py-0.5 rounded-full font-bold">
-                                    COMBO
-                                </span>
-                            )}
-                            <h3 className="font-semibold text-gray-800 text-sm mb-1 leading-tight">{produto.nome}</h3>
-                            {produto.tipo === 'combo' && produto.itens_combo_nomes?.length > 0 && (
-                                <p className="text-orange-600 text-xs mt-1">{produto.itens_combo_nomes.slice(0, 2).join(' + ')}{produto.itens_combo_nomes.length > 2 ? ' +' : ''}</p>
-                            )}
-                            <p className="text-cobalt-600 font-bold mt-auto">R$ {parseFloat(produto.preco).toFixed(2)}</p>
-                        </button>
-                    ))}
+
+                                {/* Info section */}
+                                <div className="p-2 flex flex-col gap-1 flex-1">
+                                    <h3 className="font-semibold text-gray-900 text-[13px] leading-tight line-clamp-2 min-h-[2.5em]">
+                                        {produto.nome}
+                                    </h3>
+                                    {/* Badge de categoria — mesmo estilo dos cards de cadastro */}
+                                    {getCategoriaNome(produto) && (
+                                        <span
+                                            className="inline-flex items-center self-start px-2 py-0.5 rounded-full text-[10px] font-medium text-white leading-tight"
+                                            style={{ backgroundColor: getCategoriaCor(produto) }}
+                                        >
+                                            {getCategoriaNome(produto)}
+                                        </span>
+                                    )}
+                                    {produto.tipo === 'combo' && produto.itens_combo_nomes?.length > 0 && (
+                                        <p className="text-orange-500 text-[10px] leading-tight line-clamp-1">
+                                            {produto.itens_combo_nomes.slice(0, 2).join(' + ')}{produto.itens_combo_nomes.length > 2 ? ' +' : ''}
+                                        </p>
+                                    )}
+                                    <div className="flex items-center justify-between mt-auto pt-1">
+                                        <span className="text-gray-800 font-bold text-[13px]">
+                                            R$ {parseFloat(produto.preco).toFixed(2)}
+                                        </span>
+                                        <button
+                                            className="flex items-center gap-1 border border-orange-400 text-orange-500 hover:bg-orange-500 hover:text-white text-[11px] font-semibold px-2 py-1 transition-colors duration-150"
+                                            onClick={(e) => { e.stopPropagation(); openAddItemModal(produto); }}
+                                            tabIndex={-1}
+                                            aria-label={`Adicionar ${produto.nome}`}
+                                        >
+                                            <Plus className="w-3 h-3" />
+                                            Add
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
                 </div>
             </div>
 
@@ -294,21 +533,45 @@ const cancelarPedido = async () => {
                 <div className="bg-gray-800 text-white p-4 flex items-center justify-between">
                     <div className="flex items-center gap-2">
                         <ShoppingCart className="w-5 h-5" />
-                        <h2 className="font-bold text-lg">Comanda</h2>
+                        <h2 className="font-bold text-lg">
+                            {activePedido?.comanda_nome || `Comanda ${activePedido?.comanda_numero || 1}`}
+                        </h2>
                     </div>
                     <span className="bg-gray-700 px-3 py-1 rounded-lg text-sm font-medium">
-                        {pedido.itens.length} {pedido.itens.length === 1 ? 'item' : 'itens'}
+                        {itensSemCancelamento.length} {itensSemCancelamento.length === 1 ? 'item' : 'itens'}
                     </span>
                 </div>
 
+                {/* Seletor de Comandas — aparece quando há múltiplas */}
+                {todasComandas?.length > 1 && (
+                    <div className="flex overflow-x-auto border-b border-gray-100 bg-gray-50">
+                        {todasComandas.map(c => (
+                            <button
+                                key={c.id}
+                                onClick={() => setActivePedidoId(c.id)}
+                                className={`flex-shrink-0 px-3 py-2 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                                    c.id === activePedidoId
+                                        ? 'border-violet-500 text-violet-700 bg-violet-50'
+                                        : 'border-transparent text-gray-500 hover:text-gray-700'
+                                }`}
+                            >
+                                {c.comanda_nome || `Comanda ${c.comanda_numero}`}
+                                <span className="ml-1 text-gray-400">
+                                    R$ {parseFloat(c.total || 0).toFixed(2)}
+                                </span>
+                            </button>
+                        ))}
+                    </div>
+                )}
+
                 <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                    {pedido.itens.length === 0 ? (
+                    {itensSemCancelamento.length === 0 && pedidoItens.filter(i => i.cancelado_em).length === 0 ? (
                         <div className="h-full flex flex-col items-center justify-center text-gray-400">
                             <ShoppingCart className="w-12 h-12 mb-3 opacity-20" />
                             <p>Comanda vazia</p>
                         </div>
                     ) : (
-                        pedido.itens.map(item => (
+                        pedidoItens.map(item => (
                             <div key={item.id} className="flex gap-2 items-start border-b border-gray-50 pb-3 group">
                                 {props.mesasAgrupadas?.length > 1 && item.mesa_numero && (
                                     <span className="text-[10px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded-full shrink-0">
@@ -393,7 +656,7 @@ const cancelarPedido = async () => {
                     <div className="space-y-2 mb-4">
                         <div className="flex justify-between text-gray-600 text-sm">
                             <span>Subtotal</span>
-                            <span>R$ {parseFloat(pedido.total).toFixed(2)}</span>
+                            <span>R$ {subtotalAtivo.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between text-gray-500 text-sm">
                             <span>Taxa de Serviço (10%)</span>
@@ -405,41 +668,53 @@ const cancelarPedido = async () => {
                         </div>
                     </div>
 
-                    <button 
-                        onClick={handleFaturar}
-                        disabled={pedido.itens.length === 0}
-                        className={`w-full py-4 rounded-xl flex items-center justify-center gap-2 text-white font-bold text-lg transition-all shadow-sm ${pedido.itens.length === 0 ? 'bg-gray-300 cursor-not-allowed' : 'bg-emerald-500 hover:bg-emerald-600 hover:shadow-md active:scale-95'}`}
-                    >
-                        <Receipt className="w-6 h-6" />
-                        Fechar Conta [F2]
-                    </button>
+                    <div className="grid grid-cols-12 gap-2">
+                        <button 
+                            onClick={handleImprimirConferencia}
+                            disabled={itensSemCancelamento.length === 0 || imprimindoConferencia}
+                            className={`col-span-4 w-full py-2.5 rounded-lg flex items-center justify-center gap-1.5 font-medium text-sm transition-all shadow-sm border-2 border-gray-200 ${itensSemCancelamento.length === 0 || imprimindoConferencia ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-white text-gray-700 hover:bg-gray-50 active:scale-95'}`}
+                        >
+                            <Printer className="w-4 h-4" />
+                            {imprimindoConferencia ? '...' : 'Conferência'}
+                        </button>
 
-                    {pedido.itens.length > 0 && (
-                        <>
+                        <button 
+                            onClick={handleFaturar}
+                            disabled={itensSemCancelamento.length === 0}
+                            className={`col-span-8 w-full py-2.5 rounded-lg flex items-center justify-center gap-1.5 text-white font-medium text-sm transition-all shadow-sm ${itensSemCancelamento.length === 0 ? 'bg-gray-300 cursor-not-allowed' : 'bg-emerald-500 hover:bg-emerald-600 hover:shadow-md active:scale-95'}`}
+                        >
+                            <Receipt className="w-4 h-4" />
+                            Fechar Conta [F2]
+                        </button>
+                    </div>
+
+                    {itensSemCancelamento.length > 0 && (
+                        <div className="grid grid-cols-2 gap-2 mt-3">
                             <button 
-                                onClick={() => setPrintModalOpen(true)}
-                                className="w-full py-3 mt-2 rounded-xl flex items-center justify-center gap-2 text-white font-bold transition-all shadow-sm bg-gray-700 hover:bg-gray-800"
+                                onClick={handleImprimirComandaSetor}
+                                disabled={imprimindoComanda}
+                                className="w-full py-2.5 rounded-lg flex items-center justify-center gap-1.5 text-white font-medium text-sm transition-all shadow-sm bg-gray-700 hover:bg-gray-800 disabled:opacity-50"
                             >
-                                <Printer className="w-5 h-5" />
-                                Imprimir Comandas
+                                <Printer className="w-4 h-4" />
+                                {imprimindoComanda ? 'Imprimindo...' : 'Impr. Setor'}
                             </button>
                             <button 
                                 onClick={openMoveModal}
-                                className="w-full py-3 mt-2 rounded-xl flex items-center justify-center gap-2 text-white font-bold transition-all shadow-sm bg-blue-500 hover:bg-blue-600"
+                                className="w-full py-2.5 rounded-lg flex items-center justify-center gap-1.5 text-white font-medium text-sm transition-all shadow-sm bg-blue-500 hover:bg-blue-600"
                             >
-                                <ArrowRightLeft className="w-5 h-5" />
+                                <ArrowRightLeft className="w-4 h-4" />
                                 Mover Itens
                             </button>
-                            {pedido.itens.length > 0 && (
+                            {pedidoItens.length > 0 && (
                                 <button 
                                     onClick={() => setCancelModalOpen(true)}
-                                    className="w-full py-3 mt-2 rounded-xl flex items-center justify-center gap-2 text-white font-bold transition-all shadow-sm bg-red-500 hover:bg-red-600"
+                                    className="w-full col-span-2 py-2.5 rounded-lg flex items-center justify-center gap-1.5 text-white font-medium text-sm transition-all shadow-sm bg-red-500 hover:bg-red-600"
                                 >
-                                    <Trash2 className="w-5 h-5" />
+                                    <Trash2 className="w-4 h-4" />
                                     Cancelar Pedido
                                 </button>
                             )}
-                        </>
+                        </div>
                     )}
                 </div>
             </div>
@@ -465,7 +740,7 @@ const cancelarPedido = async () => {
                             <p className="text-sm text-gray-600 mb-4">Selecione os itens que deseja mover:</p>
                             
                             <div className="space-y-2 mb-6">
-                                {pedido.itens.map(item => (
+                                {pedidoItens.map(item => (
                                     <button
                                         key={item.id}
                                         onClick={() => toggleItemSelection(item.id)}
@@ -543,7 +818,10 @@ const cancelarPedido = async () => {
             <FechamentoModal
                 isOpen={fechamentoModalOpen}
                 onClose={() => setFechamentoModalOpen(false)}
-                pedido={pedido}
+                pedido={{
+                    ...activePedido,
+                    itens: pedidoItens,
+                }}
                 mesa={mesa}
                 onFechado={handleFechamentoSucesso}
             />
@@ -777,7 +1055,7 @@ const cancelarPedido = async () => {
                                 Você está prestes a cancelar todo o pedido da <strong>Mesa {mesa.numero_mesa}</strong>.
                             </p>
                             <p className="text-gray-500 text-sm">
-                                {pedido.itens.length} itens serão removidos e a mesa será liberada.
+                                {pedidoItens.length} itens serão removidos e a mesa será liberada.
                             </p>
                         </div>
                         <div className="flex border-t border-gray-100">
@@ -802,7 +1080,7 @@ const cancelarPedido = async () => {
             <ComandaPrintModal
                 isOpen={printModalOpen}
                 onClose={() => setPrintModalOpen(false)}
-                pedido={pedido}
+                pedido={activePedido}
                 mesa={mesa}
             />
         </div>

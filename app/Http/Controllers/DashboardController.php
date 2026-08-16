@@ -2,18 +2,36 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
 use App\Helpers\EmpresaHelper;
+use App\Models\Caixa;
 use App\Models\EstoqueItem;
 use App\Models\Mesa;
 use App\Models\Pedido;
+use App\Models\PedidoItem;
 use Inertia\Inertia;
 
 class DashboardController extends Controller
 {
     public function index()
     {
+        $stats = $this->loadStats();
+
+        return Inertia::render('Dashboard', [
+            'empresa'       => EmpresaHelper::getAll(),
+            'stats'         => $stats,
+            'alertasEstoque' => $stats['itensEstoqueBaixo'],
+        ]);
+    }
+
+    /**
+     * Carrega todos os indicadores do dashboard.
+     */
+    private function loadStats(): array
+    {
         try {
             $pedidosDia = Pedido::whereDate('created_at', today())->count();
+            $pedidosAbertos = Pedido::whereIn('status', ['pendente', 'em_preparo'])->count();
             $mesasOcupadas = Mesa::where('status', 'ocupada')->count();
 
             $faturamentoDia = Pedido::whereDate('created_at', today())
@@ -22,32 +40,45 @@ class DashboardController extends Controller
 
             $ticketMedio = $pedidosDia > 0 ? round($faturamentoDia / $pedidosDia, 2) : 0;
 
+            $itensEmPreparo = PedidoItem::where('status_kds', 'em_preparo')
+                ->whereHas('pedido', function ($q) {
+                    $q->whereIn('status', ['pendente', 'em_preparo']);
+                })->count();
+
             $itensEstoqueBaixo = EstoqueItem::whereColumn('quantidade_atual', '<=', 'quantidade_minima')
                 ->orderBy('quantidade_atual', 'asc')
                 ->limit(5)
                 ->get(['id', 'nome', 'quantidade_atual', 'quantidade_minima', 'unidade_medida']);
 
             $estoqueBaixo = $itensEstoqueBaixo->count();
-        } catch (\Exception $e) {
-            $pedidosDia = 0;
-            $mesasOcupadas = 0;
-            $estoqueBaixo = 0;
-            $faturamentoDia = 0;
-            $ticketMedio = 0;
-            $itensEstoqueBaixo = collect();
-        }
+            $caixaAberto = Caixa::hasCaixaAberto();
 
-        return Inertia::render('Dashboard', [
-            'empresa' => EmpresaHelper::getAll(),
-            'stats' => [
-                'pedidosDia' => $pedidosDia,
-                'mesasOcupadas' => $mesasOcupadas,
-                'estoqueBaixo' => $estoqueBaixo,
-                'faturamentoDia' => number_format($faturamentoDia, 2, '.', ''),
-                'ticketMedio' => number_format($ticketMedio, 2, '.', ''),
-            ],
-            'alertasEstoque' => $itensEstoqueBaixo,
-        ]);
+            return [
+                'faturamentoDia'  => number_format($faturamentoDia, 2, '.', ''),
+                'pedidosDia'      => $pedidosDia,
+                'pedidosAbertos'  => $pedidosAbertos,
+                'ticketMedio'     => number_format($ticketMedio, 2, '.', ''),
+                'mesasOcupadas'   => $mesasOcupadas,
+                'itensEmPreparo'  => $itensEmPreparo,
+                'estoqueBaixo'    => $estoqueBaixo,
+                'caixaAberto'     => $caixaAberto,
+                'timestamp'       => now()->toIso8601String(),
+                'itensEstoqueBaixo' => $itensEstoqueBaixo,
+            ];
+        } catch (\Exception $e) {
+            return [
+                'faturamentoDia'  => '0.00',
+                'pedidosDia'      => 0,
+                'pedidosAbertos'  => 0,
+                'ticketMedio'     => '0.00',
+                'mesasOcupadas'   => 0,
+                'itensEmPreparo'  => 0,
+                'estoqueBaixo'    => 0,
+                'caixaAberto'     => false,
+                'timestamp'       => now()->toIso8601String(),
+                'itensEstoqueBaixo' => collect(),
+            ];
+        }
     }
 
     public function vendasHoje()
@@ -63,4 +94,13 @@ class DashboardController extends Controller
             'pedidos' => $pedidos,
         ]);
     }
+
+    /**
+     * Endpoint API para refresh manual dos stats (fallback sem WebSocket).
+     */
+    public function refresh()
+    {
+        return response()->json($this->loadStats());
+    }
 }
+

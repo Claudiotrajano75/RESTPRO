@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
+use App\Events\ItemStatusChangedEvent;
 use App\Models\Mesa;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
@@ -46,6 +48,10 @@ class GarcomController extends Controller
         $item->update(['status_kds' => 'servido']);
 
         $pedido = $item->pedido;
+
+        broadcast(new ItemStatusChangedEvent($item));
+
+        broadcast(new DashboardUpdatedEvent(optional($pedido)->empresa_id ?? auth()->user()->empresa_id));
 
         return redirect()->back();
     }

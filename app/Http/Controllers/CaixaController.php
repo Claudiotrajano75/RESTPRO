@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
 use App\Helpers\EmpresaHelper;
 use App\Http\Requests\Caixa\AbrirCaixaRequest;
 use App\Http\Requests\Caixa\FecharCaixaRequest;
@@ -46,6 +47,8 @@ class CaixaController extends Controller
             auth()->id()
         );
 
+        broadcast(new DashboardUpdatedEvent(auth()->user()->empresa_id));
+
         return response()->json([
             'sucesso' => true,
             'caixa' => $caixa,
@@ -71,6 +74,8 @@ class CaixaController extends Controller
             $validated['observacao'] ?? null,
             auth()->id()
         );
+
+        broadcast(new DashboardUpdatedEvent(auth()->user()->empresa_id));
 
         return response()->json([
             'sucesso' => true,
@@ -99,6 +104,8 @@ class CaixaController extends Controller
             $validated['motivo'] ?? null,
             auth()->id()
         );
+
+        broadcast(new DashboardUpdatedEvent(auth()->user()->empresa_id));
 
         return response()->json([
             'sucesso' => true,

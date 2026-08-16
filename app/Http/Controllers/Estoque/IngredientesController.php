@@ -9,24 +9,39 @@ use App\Models\EstoqueItem;
 use App\Models\MovimentacaoEstoque;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 
 class IngredientesController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
+        $tipo = $request->input('tipo', 'todos');
+
+        // Sempre retorna TODOS os itens — a filtragem por tipo é feita
+        // 100% no frontend (client-side) para evitar race condition
+        // quando o usuário alterna entre as abas.
         $itens = EstoqueItem::orderBy('nome')->get();
-        $produtos = CardapioItem::with('categoria')->orderBy('nome')->get();
+        $produtos = CardapioItem::with('categoria', 'estoqueItem')->orderBy('nome')->get();
+
+        // Agrupar categorias de bebida para os filtros
+        $categoriasDisponiveis = EstoqueItem::whereNotNull('categoria')
+            ->distinct()
+            ->pluck('categoria')
+            ->filter()
+            ->values();
 
         return inertia('Estoque/Index', [
-            'empresa' => EmpresaHelper::getAll(),
-            'itens' => $itens,
-            'produtos' => $produtos,
+            'empresa'              => EmpresaHelper::getAll(),
+            'itens'                => $itens,
+            'produtos'             => $produtos,
+            'filtroTipo'           => $tipo,
+            'categoriasDisponiveis' => $categoriasDisponiveis,
         ]);
     }
 
     public function alertas()
     {
-        $itensBaixoEstoque = EstoqueItem::whereColumn('quantidade_atual', '<=', 'quantidade_minima')
+        $itensBaixoEstoque = EstoqueItem::baixoEstoque()
             ->orderBy('quantidade_atual', 'asc')
             ->get();
 
@@ -39,16 +54,18 @@ class IngredientesController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'nome' => 'required|string|max:255',
-            'unidade_medida' => 'required|string|max:50',
+            'nome'             => 'required|string|max:255',
+            'tipo'             => ['required', Rule::in(array_keys(EstoqueItem::tipos()))],
+            'categoria'        => 'nullable|string|max:100',
+            'unidade_medida'   => 'required|string|max:50',
             'quantidade_atual' => 'required|numeric|min:0',
-            'quantidade_minima' => 'required|numeric|min:0',
-            'custo_unitario' => 'nullable|numeric|min:0',
+            'quantidade_minima'=> 'required|numeric|min:0',
+            'custo_unitario'   => 'nullable|numeric|min:0',
         ]);
 
         $item = EstoqueItem::create($validated);
 
-        if ($validated['quantidade_atual'] > 0) {
+        if ((float) $validated['quantidade_atual'] > 0) {
             MovimentacaoEstoque::create([
                 'estoque_item_id' => $item->id,
                 'tipo' => 'entrada',
@@ -64,10 +81,12 @@ class IngredientesController extends Controller
     public function update(Request $request, EstoqueItem $item)
     {
         $validated = $request->validate([
-            'nome' => 'required|string|max:255',
-            'unidade_medida' => 'required|string|max:50',
-            'quantidade_minima' => 'required|numeric|min:0',
-            'custo_unitario' => 'nullable|numeric|min:0',
+            'nome'             => 'required|string|max:255',
+            'tipo'             => ['required', Rule::in(array_keys(EstoqueItem::tipos()))],
+            'categoria'        => 'nullable|string|max:100',
+            'unidade_medida'   => 'required|string|max:50',
+            'quantidade_minima'=> 'required|numeric|min:0',
+            'custo_unitario'   => 'nullable|numeric|min:0',
         ]);
 
         $item->update($validated);
@@ -86,7 +105,7 @@ class IngredientesController extends Controller
     {
         $validated = $request->validate([
             'quantidade' => 'required|numeric|min:0.001',
-            'motivo' => 'nullable|string|max:255',
+            'motivo'     => 'nullable|string|max:255',
         ]);
 
         $item->quantidade_atual += $validated['quantidade'];
@@ -107,7 +126,7 @@ class IngredientesController extends Controller
     {
         $validated = $request->validate([
             'quantidade' => 'required|numeric|min:0.001',
-            'motivo' => 'nullable|string|max:255',
+            'motivo'     => 'nullable|string|max:255',
         ]);
 
         if ($validated['quantidade'] > $item->quantidade_atual) {

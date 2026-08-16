@@ -245,3 +245,53 @@ npm run dev
 1. Acesse `/estoque` para gerenciar ingredientes
 2. Acesse `/ficha-tecnica` para calcular custos de produtos
 3. Acesse `/movimentacoes` para ver histórico de entradas/saídas
+
+
+
+📌 Como popular uma nova empresa no futuro?
+
+Sim, o seeder usa o slug por padrão — mas agora aceitamos os dois:
+
+📌 Opção 1 — Por ID (mais simples!)
+powershell
+$env:EMPRESA_ID=4; php artisan db:seed --class=EmpresaDadosDemoSeeder
+📌 Opção 2 — Por Slug
+powershell
+$env:EMPRESA_SLUG="Picanha-e-Cia"; php artisan db:seed --class=EmpresaDadosDemoSeeder
+📌 Sem informar nada — mostra ajuda automática
+Empresas disponíveis:
+-------------------------------------------------------
+ID  | Slug                          | Nome
+-------------------------------------------------------
+1   | super-admin                   | Painel Super Admin
+2   | restaurante-bom-sabor         | Restaurante Bom Sabor
+3   | delicia.com                   | Delicia.com
+4   | Picanha-e-Cia                 | Picanha e Cia
+-------------------------------------------------------
+Se esquecer qual é o slug, é só rodar o seeder sem variável que ele te mostra a tabela completa de empresas disponíveis 😉
+
+
+✅ Seed rodou com sucesso na empresa ID 1 — Restaurante Bom Sabor:
+
+É idempotente — pode rodar de novo sem duplicar nada. Agora se quiser buscar imagens para os produtos dessa empresa também, é só rodar:
+
+
+php artisan cardapio:buscar-imagens --empresa=1
+
+// bash
+php artisan cardapio:gerar-codigos --empresa=5
+
+
+Estado do Banco Agora
+Empresa	Setores	Admin
+Bom Sabor (id=2)	Cozinha, Bar, Pizzaria	
+admin@bomsabor.com
+empresa123
+
+Delicia.com (id=3)	Cozinha, Bar, Pizzaria	
+admin@delicia.com
+empresa123
+
+Picanha e Cia (id=4)	Cozinha, Bar	
+admin@picanha.com
+empresa123

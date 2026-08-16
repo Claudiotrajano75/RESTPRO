@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class CaixaMovimento extends Model
 {
+    use Tenantable;
+
     protected $table = 'caixa_movimentos';
 
     public $timestamps = true;
@@ -18,6 +21,7 @@ class CaixaMovimento extends Model
         'valor',
         'motivo',
         'user_id',
+        'empresa_id',
     ];
 
     protected $casts = [

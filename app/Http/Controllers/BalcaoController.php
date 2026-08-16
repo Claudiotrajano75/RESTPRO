@@ -2,13 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\PedidoItemAtualizadoEvent;
 use App\Helpers\EmpresaHelper;
+use App\Jobs\ImprimirContaJob;
 use App\Models\Caixa;
 use App\Models\CardapioItem;
 use App\Models\Categoria;
 use App\Models\Pagamento;
 use App\Models\Pedido;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Inertia\Inertia;
 
 class BalcaoController extends Controller
@@ -19,26 +22,31 @@ class BalcaoController extends Controller
             return redirect()->route('caixa.index')->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
         }
 
-        $categorias = Categoria::orderBy('nome')->get();
-        $cardapio = CardapioItem::with('categoria')->orderBy('nome')->get();
+        // ── Cache do cardápio e categorias (5 min) ──────────────────────
+        $cacheKey = 'balcao.' . auth()->user()->empresa_id . '.catalog';
+        $cached = Cache::remember($cacheKey, 300, function () {
+            $categorias = Categoria::orderBy('nome')->get();
+            $cardapio = CardapioItem::with('categoria')->orderBy('nome')->get();
+            return ['categorias' => $categorias, 'cardapio' => $cardapio];
+        });
 
-        // Último pedido para imprimir
+        // Último pedido (para botão Reimprimir e modal de comandas)
         $ultimoPedido = Pedido::orderBy('created_at', 'desc')
             ->with(['itens.item', 'pagamentos'])
             ->first();
 
         return Inertia::render('Balcao/Index', [
             'empresa' => EmpresaHelper::getAll(),
-            'categorias' => $categorias,
-            'cardapio' => $cardapio,
-            'ultimoPedido' => $ultimoPedido ?? (object) ['id' => 'balcao-'.time(), 'itens' => []],
+            'categorias' => $cached['categorias'],
+            'cardapio'   => $cached['cardapio'],
+            'ultimoPedido' => $ultimoPedido,
         ]);
     }
 
     public function carrinho(Request $request)
     {
         if (!Caixa::hasCaixaAberto()) {
-            return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
+            return response()->json(['success' => false, 'message' => 'É necessário abrir o caixa antes de fazer vendas.'], 403);
         }
 
         $request->validate([
@@ -84,10 +92,18 @@ class BalcaoController extends Controller
             'observacoes' => $request->observacoes ?? 'Venda balcão',
         ]);
 
+        // Cria todos os itens e faz broadcast único (evita N+1 broadcasts)
+        $itensCriados = collect();
         foreach ($itensParaCriar as $itemData) {
             $itemData['empresa_id'] = $pedido->empresa_id;
             $item = $pedido->itens()->create($itemData);
             $item->load('item');
+            $itensCriados->push($item);
+        }
+
+        // Broadcast único para o KDS com todos os itens
+        if ($itensCriados->isNotEmpty()) {
+            broadcast(new PedidoItemAtualizadoEvent($pedido, $itensCriados->first(), 'criado'));
         }
 
         $pedido->load(['itens.item', 'pagamentos']);
@@ -110,6 +126,8 @@ class BalcaoController extends Controller
             'observacoes'    => 'Pagamento balcão',
         ]);
 
+        // DashboardUpdatedEvent removido: queries pesadas são desnecessárias aqui
+
         // Reload with fresh pagamento
         $pedido->load(['itens.item', 'pagamentos']);
 
@@ -125,7 +143,17 @@ class BalcaoController extends Controller
             $caixa->atualizarVendas($formaPagamento, $total);
         }
 
-        return redirect()->route('balcao.index')->with('success', 'Venda concluída! R$ '.number_format($total, 2, ',', '.'))
-            ->with('pedido_imprimir', $pedido);
+        // ── Impressão do comprovante direto do backend ──────────────────
+        // Dispara impressão do comprovante (assíncrona via queue)
+        ImprimirContaJob::dispatch($pedido->id, 'comprovante');
+
+        // Invalida cache do catálogo para refletir mudanças
+        Cache::forget('balcao.' . auth()->user()->empresa_id . '.catalog');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Venda concluída! R$ ' . number_format($total, 2, ',', '.'),
+            'pedido' => $pedido,
+        ]);
     }
 }

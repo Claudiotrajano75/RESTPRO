@@ -1,10 +1,13 @@
 import { Link, usePage, router } from '@inertiajs/react';
 import {
     LayoutDashboard, SquareKanban, Utensils, Book, Package, BarChart, Settings, LogOut, FolderOpen, ChevronDown,
-    ArrowUpDown, Scissors, ChefHat, Layers, UtensilsCrossed, Calendar, Download, X, Users, Calculator, Printer, ShoppingBasket, Building, XCircle, History, Wallet, CreditCard, Armchair, QrCode, ChevronsUpDown
+    ArrowUpDown, Scissors, ChefHat, Layers, UtensilsCrossed, Calendar, Download, X, Users, Calculator, Printer, ShoppingBasket, Building, XCircle, History, Wallet, CreditCard, Armchair, QrCode, ChevronsUpDown, TrendingUp, CircleDollarSign, ArrowDownCircle, Activity, Wine
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import Dropdown from '@/Components/Dropdown';
+import ToastContainer from '@/Components/Toast';
+import { PageLoader } from '@/Components/Skeleton';
+import ErrorBoundary from '@/Components/ErrorBoundary';
 
 export default function DashboardLayout({ user, header, children }) {
     const { url, props } = usePage();
@@ -20,6 +23,7 @@ export default function DashboardLayout({ user, header, children }) {
     const [cadastrosOpen, setCadastrosOpen] = useState(url.startsWith('/cadastros'));
     const [estoqueOpen, setEstoqueOpen] = useState(url.startsWith('/estoque') || url.startsWith('/ficha') || url.startsWith('/movimentacoes'));
     const [relatoriosOpen, setRelatoriosOpen] = useState(url.startsWith('/relatorios'));
+    const [financeiroOpen, setFinanceiroOpen] = useState(url.startsWith('/financeiro'));
     const [deferredPrompt, setDeferredPrompt] = useState(null);
     const [showInstallPrompt, setShowInstallPrompt] = useState(false);
 
@@ -61,7 +65,6 @@ export default function DashboardLayout({ user, header, children }) {
         { name: 'Pedidos', icon: SquareKanban, href: route('pedidos.index'), active: url.startsWith('/pedidos') },
         { name: 'Balcão', icon: ShoppingBasket, href: route('balcao.index'), active: url.startsWith('/balcao') },
         { name: 'Reservas', icon: Calendar, href: route('reservas.index'), active: url.startsWith('/reservas') },
-        { name: 'DRE', icon: Calculator, href: route('dre.index'), active: url.startsWith('/dre') },
         { name: 'Auditoria', icon: History, href: route('auditoria.index'), active: url.startsWith('/auditoria') },
         { name: 'Impressão', icon: Printer, href: route('impressao.index'), active: url.startsWith('/impressao') },
         { name: 'Assinatura', icon: CreditCard, href: route('assinatura.index'), active: url.startsWith('/assinatura') },
@@ -83,10 +86,21 @@ export default function DashboardLayout({ user, header, children }) {
         { name: 'Setores', icon: Printer, href: route('cadastros.setores.index'), active: url === '/cadastros/setores' },
     ];
 
+    const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    const activeTipoEstoque = searchParams.get('tipo') || 'todos';
+
     const estoqueItems = [
-        { name: 'Ingredientes', icon: Package, href: route('estoque.index'), active: url === '/estoque' },
+        { name: 'Ingredientes', icon: Package, href: route('estoque.index'), active: url === '/estoque' && activeTipoEstoque === 'todos' },
+        { name: 'Bebidas', icon: Wine, href: route('estoque.index', { tipo: 'bebida' }), active: url === '/estoque' && activeTipoEstoque === 'bebida' },
         { name: 'Ficha Técnica', icon: ChefHat, href: route('ficha.tecnica.index'), active: url.startsWith('/ficha') },
         { name: 'Movimentações', icon: ArrowUpDown, href: route('movimentacoes.index'), active: url.startsWith('/movimentacoes') },
+    ];
+
+    const financeiroItems = [
+        { name: 'Dashboard', icon: TrendingUp, href: route('financeiro.index'), active: url === '/financeiro' },
+        { name: 'Contas a Pagar', icon: ArrowDownCircle, href: route('financeiro.contas'), active: url.startsWith('/financeiro/contas-pagar') },
+        { name: 'Fluxo de Caixa', icon: Activity, href: route('financeiro.fluxo'), active: url.startsWith('/financeiro/fluxo-caixa') },
+        { name: 'DRE', icon: Calculator, href: route('dre.index'), active: url.startsWith('/dre') },
     ];
 
     return (
@@ -157,6 +171,7 @@ export default function DashboardLayout({ user, header, children }) {
                                             }`}
                                     >
                                         {item.name === 'Ingredientes' && <Package className="w-4 h-4" />}
+                                        {item.name === 'Bebidas' && <Wine className="w-4 h-4" />}
                                         {item.name === 'Ficha Técnica' && <ChefHat className="w-4 h-4" />}
                                         {item.name === 'Movimentações' && <ArrowUpDown className="w-4 h-4" />}
                                         <span>{item.name}</span>
@@ -199,6 +214,41 @@ export default function DashboardLayout({ user, header, children }) {
                         )}
                     </div>
 
+                    {/* Financeiro */}
+                    <div className="pt-4">
+                        <button
+                            onClick={() => setFinanceiroOpen(!financeiroOpen)}
+                            className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-lg transition-colors ${url.startsWith('/financeiro') || url.startsWith('/dre') ? 'bg-cobalt-600 text-white shadow-sm' : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                                }`}
+                        >
+                            <div className="flex items-center gap-3">
+                                <CircleDollarSign className="w-5 h-5" />
+                                <span className="font-medium">Financeiro</span>
+                            </div>
+                            <ChevronDown className={`w-4 h-4 transition-transform ${financeiroOpen ? 'rotate-180' : ''}`} />
+                        </button>
+
+                        {financeiroOpen && (
+                            <div className="ml-4 mt-2 space-y-1">
+                                {financeiroItems.map((item) => {
+                                    const Icon = item.icon;
+                                    return (
+                                        <Link
+                                            key={item.name}
+                                            href={item.href}
+                                            className={`flex items-center gap-3 px-4 py-2 rounded-lg transition-colors text-sm ${item.active ? 'bg-cobalt-500/20 text-cobalt-400' : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'
+                                                }`}
+                                        >
+                                            <Icon className="w-4 h-4" />
+                                            <span>{item.name}</span>
+                                        </Link>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Relatórios */}
                     <div className="pt-4">
                         <button
                             onClick={() => setRelatoriosOpen(!relatoriosOpen)}
@@ -317,6 +367,7 @@ export default function DashboardLayout({ user, header, children }) {
                                     onClick={() => setIsMobileMenuOpen(false)}
                                 >
                                     {item.name === 'Ingredientes' && <Package className="w-5 h-5" />}
+                                    {item.name === 'Bebidas' && <Wine className="w-5 h-5" />}
                                     {item.name === 'Ficha Técnica' && <ChefHat className="w-5 h-5" />}
                                     {item.name === 'Movimentações' && <ArrowUpDown className="w-5 h-5" />}
                                     <span className="font-medium">{item.name}</span>
@@ -327,6 +378,25 @@ export default function DashboardLayout({ user, header, children }) {
                         <div className="pt-4 border-t border-zinc-800 mt-4">
                             <p className="px-4 py-2 text-xs font-semibold text-zinc-500 uppercase tracking-wider">Cadastros</p>
                             {cadastrosItems.map((item) => {
+                                const Icon = item.icon;
+                                return (
+                                    <Link
+                                        key={item.name}
+                                        href={item.href}
+                                        className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${item.active ? 'bg-cobalt-600 text-white' : 'text-zinc-300'
+                                            }`}
+                                        onClick={() => setIsMobileMenuOpen(false)}
+                                    >
+                                        <Icon className="w-5 h-5" />
+                                        <span className="font-medium">{item.name}</span>
+                                    </Link>
+                                );
+                            })}
+                        </div>
+
+                        <div className="pt-4 border-t border-zinc-800 mt-4">
+                            <p className="px-4 py-2 text-xs font-semibold text-zinc-500 uppercase tracking-wider">Financeiro</p>
+                            {financeiroItems.map((item) => {
                                 const Icon = item.icon;
                                 return (
                                     <Link
@@ -354,12 +424,14 @@ export default function DashboardLayout({ user, header, children }) {
                     </header>
                 )}
                 <div className="flex-1 p-4 sm:p-6 lg:p-8">
-                    {children}
+                    <ErrorBoundary>
+                        {children}
+                    </ErrorBoundary>
                 </div>
             </main>
 
-            {/* Global Toast Container Placeholer */}
-            <div id="toast-container" className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2"></div>
+            <PageLoader />
+            <ToastContainer />
 
             {showInstallPrompt && (
                 <div className="fixed bottom-20 left-4 right-4 sm:left-auto sm:right-4 sm:w-80 bg-gradient-to-r from-cobalt-600 to-indigo-600 text-white rounded-2xl p-4 shadow-2xl z-50 animate-slide-up">

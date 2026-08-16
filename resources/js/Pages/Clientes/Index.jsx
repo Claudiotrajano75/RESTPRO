@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useConfirm } from '@/Components/ConfirmModal';
 import { router, useForm } from '@inertiajs/react';
 import DashboardLayout from '@/Layouts/DashboardLayout';
 import { 
@@ -63,8 +64,16 @@ export default function ClientesIndex({ auth, clientes }) {
         }
     };
 
-    const handleDelete = (cliente) => {
-        if (confirm(`Deseja realmente excluir o cliente "${cliente.nome}"?`)) {
+    const confirm = useConfirm();
+
+    const handleDelete = async (cliente) => {
+        const confirmed = await confirm({
+            title: 'Excluir Cliente',
+            message: `Deseja realmente excluir o cliente "${cliente.nome}"?`,
+            confirmText: 'Excluir',
+            variant: 'danger',
+        });
+        if (confirmed) {
             router.delete(`/clientes/${cliente.id}`);
         }
     };

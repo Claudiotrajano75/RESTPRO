@@ -2,18 +2,22 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
 use App\Events\PedidoItemAtualizadoEvent;
 use App\Http\Requests\Pdv\AdicionarItemRequest;
 use App\Http\Requests\Pdv\AtualizarItemRequest;
 use App\Http\Requests\Pdv\AtualizarQuantidadeRequest;
 use App\Http\Requests\Pdv\CancelarItemRequest;
+use App\Jobs\ImprimirComandaJob;
 use App\Models\Auditoria;
 use App\Models\Caixa;
 use App\Models\CardapioItem;
+use App\Models\Categoria;
 use App\Models\Mesa;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Inertia\Inertia;
 
 class PDVController extends Controller
@@ -92,8 +96,23 @@ class PDVController extends Controller
             return $m->id === $mesa->id || $m->mesa_agrupada_id === $mesa->id;
         })->values();
 
-        $categorias = CardapioItem::pluck('categoria')->unique()->values();
-        $cardapio   = CardapioItem::orderBy('nome')->get();
+        // ── Cache do cardápio e categorias (5 min) ──────────────────────
+        $cacheKey = "pdv.{$mesa->empresa_id}.catalog";
+        $cached = Cache::remember($cacheKey, 300, function () use ($mesa) {
+            $categorias = Categoria::whereHas('itens', function ($q) use ($mesa) {
+                    $q->where('empresa_id', $mesa->empresa_id);
+                })
+                ->orderBy('nome')
+                ->get(['id', 'nome', 'cor'])
+                ->map(fn ($cat) => ['id' => $cat->id, 'nome' => $cat->nome, 'cor' => $cat->cor])
+                ->values();
+            $cardapio = CardapioItem::with('categoria')
+                ->orderBy('nome')
+                ->get();
+            return ['categorias' => $categorias, 'cardapio' => $cardapio];
+        });
+        $categorias = $cached['categorias'];
+        $cardapio   = $cached['cardapio'];
         $mesas      = Mesa::orderBy('numero_mesa')->get();
 
         return Inertia::render('PDV/Index', [
@@ -111,7 +130,7 @@ class PDVController extends Controller
     public function adicionarItem(AdicionarItemRequest $request, Pedido $pedido)
     {
         if (!Caixa::hasCaixaAberto()) {
-            return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
+            return response()->json(['success' => false, 'message' => 'É necessário abrir o caixa antes de fazer vendas.'], 403);
         }
 
         $cardapioItem = CardapioItem::findOrFail($request->item_id);
@@ -134,9 +153,14 @@ class PDVController extends Controller
 
                 broadcast(new PedidoItemAtualizadoEvent($pedido, $itemExistente, 'atualizado'));
 
-                $this->atualizarTotalPedido($pedido);
+                // Otimizado: calcula o novo total em PHP (sem SUM query)
+                $this->atualizarTotalPedido($pedido, $valorTotal);
 
-                return redirect()->back();
+                // Só imprime se for a primeira criação (não em combinação)
+                // ImprimirComandaJob::dispatch($pedido->id); ← removido para evitar reimpressão em combinação
+
+                $pedido->load('itens.item');
+                return response()->json(['success' => true, 'pedido' => $pedido]);
             }
         }
 
@@ -152,10 +176,17 @@ class PDVController extends Controller
         ]);
 
         broadcast(new PedidoItemAtualizadoEvent($pedido, $novoItem, 'criado'));
+        // DashboardUpdatedEvent removido: queries pesadas são desnecessárias no PDV,
+        // pois o dashboard tem seu próprio canal de broadcast separado.
 
-        $this->atualizarTotalPedido($pedido);
+        // Otimizado: calcula o novo total em PHP (sem SUM query)
+        $this->atualizarTotalPedido($pedido, $valorTotal);
 
-        return redirect()->back();
+        // Imprime automaticamente o item recém-adicionado (apenas itens NOVOS, não combinados)
+        ImprimirComandaJob::dispatch($pedido->id);
+
+        $pedido->load('itens.item');
+        return response()->json(['success' => true, 'pedido' => $pedido]);
     }
 
     public function updateItem(AtualizarItemRequest $request, PedidoItem $item)
@@ -165,38 +196,47 @@ class PDVController extends Controller
 
         broadcast(new PedidoItemAtualizadoEvent($item->pedido, $item->fresh(), 'atualizado'));
 
-        return redirect()->back();
+        $pedido = $item->pedido;
+        $pedido->load('itens.item');
+        return response()->json(['success' => true, 'pedido' => $pedido]);
     }
 
     public function updateQuantidade(AtualizarQuantidadeRequest $request, PedidoItem $item)
     {
         if (!Caixa::hasCaixaAberto()) {
-            return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
+            return response()->json(['success' => false, 'message' => 'É necessário abrir o caixa antes de fazer vendas.'], 403);
         }
+
+        $novoValorTotal = $item->preco_unitario * $request->quantidade;
+        $diferencaTotal = $novoValorTotal - $item->valor_total;
 
         $item->update([
             'quantidade' => $request->quantidade,
-            'valor_total' => $item->preco_unitario * $request->quantidade,
+            'valor_total' => $novoValorTotal,
         ]);
 
-        $this->atualizarTotalPedido($item->pedido);
+        // Otimizado: calcula a diferença em PHP (sem SUM query)
+        $pedido = $item->pedido;
+        $this->atualizarTotalPedido($pedido, $diferencaTotal);
 
-        broadcast(new PedidoItemAtualizadoEvent($item->pedido, $item->fresh(), 'atualizado'));
+        broadcast(new PedidoItemAtualizadoEvent($pedido, $item->fresh(), 'atualizado'));
 
-        return redirect()->back();
+        $pedido->load('itens.item');
+        return response()->json(['success' => true, 'pedido' => $pedido]);
     }
 
     public function removerItem(CancelarItemRequest $request, PedidoItem $item)
     {
         if (!Caixa::hasCaixaAberto()) {
-            return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
+            return response()->json(['success' => false, 'message' => 'É necessário abrir o caixa antes de fazer vendas.'], 403);
         }
 
         if ($item->status_kds !== 'pendente') {
-            return back()->with('error', 'Este item já está em preparo e não pode ser removido.');
+            return response()->json(['success' => false, 'message' => 'Este item já está em preparo e não pode ser removido.'], 422);
         }
 
         $pedido = $item->pedido;
+        $valorRemovido = $item->valor_total;
         
         $dadosAntes = [
             'quantidade' => $item->quantidade,
@@ -221,28 +261,26 @@ class PDVController extends Controller
             'empresa_id' => $item->empresa_id,
         ]);
 
-        $this->atualizarTotalPedido($pedido);
+        // Otimizado: subtrai o valor em PHP
+        $this->atualizarTotalPedido($pedido, -$valorRemovido);
 
-        return redirect()->back()->with('success', 'Item removido!');
+        $pedido->load('itens.item');
+        return response()->json(['success' => true, 'pedido' => $pedido]);
     }
+
 
     public function cancelarItem(CancelarItemRequest $request, PedidoItem $item)
     {
-        \Illuminate\Support\Facades\Log::info('cancelarItem START', [
-            'item_id' => $item->id,
-            'status_kds' => $item->status_kds,
-            'has_caixa' => Caixa::hasCaixaAberto(),
-        ]);
-        
         if (!Caixa::hasCaixaAberto()) {
-            return back()->with('error', 'É necessário abrir o caixa antes de fazer vendas.');
+            return response()->json(['success' => false, 'message' => 'É necessário abrir o caixa antes de fazer vendas.'], 403);
         }
 
         if ($item->status_kds !== 'pendente') {
-            return back()->with('error', 'Este item já está em preparo e não pode ser cancelado.');
+            return response()->json(['success' => false, 'message' => 'Este item já está em preparo e não pode ser cancelado.'], 422);
         }
 
         $pedido = $item->pedido;
+        $valorRemovido = $item->valor_total;
         
         $dadosAntes = [
             'quantidade' => $item->quantidade,
@@ -266,9 +304,11 @@ class PDVController extends Controller
             'empresa_id' => $item->empresa_id,
         ]);
 
-        $this->atualizarTotalPedido($pedido);
+        // Otimizado: subtrai o valor em PHP
+        $this->atualizarTotalPedido($pedido, -$valorRemovido);
 
-        return back()->with('success', 'Item cancelado!');
+        $pedido->load('itens.item');
+        return response()->json(['success' => true, 'pedido' => $pedido]);
     }
 
     public function fecharConta(Request $request, Pedido $pedido)
@@ -286,17 +326,34 @@ class PDVController extends Controller
             ->count();
 
         if ($comandasAbertas === 0) {
-            // Última comanda: libera a mesa e encerra o atendimento
-            $mesa->update(['status' => 'livre']);
+            // Última comanda: libera a mesa, encerra o atendimento e desagrega
+            $mesaPrincipal = $mesa->mesaAgrupada;
+
+            $mesa->update([
+                'status' => 'livre',
+                'mesa_agrupada_id' => null,
+                'is_principal' => false,
+            ]);
+
+            if ($mesaPrincipal) {
+                $outrasAgrupadas = Mesa::where('mesa_agrupada_id', $mesaPrincipal->id)->count();
+                if ($outrasAgrupadas === 0) {
+                    $mesaPrincipal->update(['is_principal' => false]);
+                }
+            }
 
             \App\Models\Atendimento::where('mesa_id', $mesa->id)
                 ->where('status', 'ativo')
                 ->update(['status' => 'encerrado', 'encerrado_em' => now()]);
 
-            return redirect()->route('mesas.index')->with('success', 'Todas as comandas foram fechadas!');
+            broadcast(new DashboardUpdatedEvent($pedido->empresa_id));
+
+        return redirect()->route('mesas.index')->with('success', 'Todas as comandas foram fechadas!');
         }
 
         // Ainda há comandas abertas: volta para o PDV da mesa
+        broadcast(new DashboardUpdatedEvent($pedido->empresa_id));
+
         return redirect()->route('pdv.show', $mesa->id)
             ->with('success', 'Comanda fechada! ' . $comandasAbertas . ' comanda(s) restante(s).');
     }
@@ -315,7 +372,20 @@ class PDVController extends Controller
             ];
 
             $pedido->update(['status' => 'cancelado']);
-            $mesa->update(['status' => 'livre']);
+            
+            $mesaPrincipal = $mesa->mesaAgrupada;
+            $mesa->update([
+                'status' => 'livre',
+                'mesa_agrupada_id' => null,
+                'is_principal' => false,
+            ]);
+
+            if ($mesaPrincipal) {
+                $outrasAgrupadas = Mesa::where('mesa_agrupada_id', $mesaPrincipal->id)->count();
+                if ($outrasAgrupadas === 0) {
+                    $mesaPrincipal->update(['is_principal' => false]);
+                }
+            }
 
             \App\Models\Atendimento::where('mesa_id', $mesa->id)
                 ->where('status', 'ativo')
@@ -332,6 +402,8 @@ class PDVController extends Controller
                 'empresa_id' => $pedido->empresa_id,
             ]);
         }
+
+        broadcast(new DashboardUpdatedEvent(auth()->user()->empresa_id));
 
         return redirect()->route('mesas.index')->with('success', 'Pedido cancelado com sucesso!');
     }
@@ -354,9 +426,21 @@ class PDVController extends Controller
                 ->whereIn('status', ['pendente', 'em_preparo'])
                 ->count();
                 
-            // Se não tem mais nada, a mesa volta a ficar livre
+            // Se não tem mais nada, a mesa volta a ficar livre e desagrega
             if ($comandasAtivas === 0) {
-                $mesa->update(['status' => 'livre']);
+                $mesaPrincipal = $mesa->mesaAgrupada;
+                $mesa->update([
+                    'status' => 'livre',
+                    'mesa_agrupada_id' => null,
+                    'is_principal' => false,
+                ]);
+
+                if ($mesaPrincipal) {
+                    $outrasAgrupadas = Mesa::where('mesa_agrupada_id', $mesaPrincipal->id)->count();
+                    if ($outrasAgrupadas === 0) {
+                        $mesaPrincipal->update(['is_principal' => false]);
+                    }
+                }
                 
                 \App\Models\Atendimento::where('mesa_id', $mesa->id)
                     ->where('status', 'ativo')
@@ -370,11 +454,21 @@ class PDVController extends Controller
         return redirect()->route('mesas.index');
     }
 
-    private function atualizarTotalPedido(Pedido $pedido)
+    /**
+     * Atualiza o total do pedido.
+     * 
+     * Se $diferenca for passado, calcula em PHP (mais rápido, sem SUM query).
+     * Caso contrário, faz fallback para o SUM no banco (segurança).
+     */
+    private function atualizarTotalPedido(Pedido $pedido, ?float $diferenca = null): void
     {
-        $total = $pedido->itens()
-            ->whereNull('cancelado_em')
-            ->sum('valor_total');
-        $pedido->update(['total' => $total]);
+        if ($diferenca !== null) {
+            $pedido->increment('total', $diferenca);
+        } else {
+            $total = $pedido->itens()
+                ->whereNull('cancelado_em')
+                ->sum('valor_total');
+            $pedido->update(['total' => $total]);
+        }
     }
 }

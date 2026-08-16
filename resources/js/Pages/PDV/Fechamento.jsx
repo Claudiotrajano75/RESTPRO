@@ -114,7 +114,208 @@ export default function Fechamento({
     ];
 
     const printComanda = () => {
-        window.print();
+        const printWindow = window.open('', '_blank');
+        const dataAtual = new Date().toLocaleDateString('pt-BR');
+        const horaAtual = new Date().toLocaleTimeString('pt-BR');
+        const empresaNome = usePage().props.empresa?.nome || 'RESTPRO';
+        
+        let itensHtml = '';
+        itens.forEach(item => {
+            const precoUnitario = parseFloat(item.preco_unitario).toFixed(2);
+            const valorTotal = parseFloat(item.valor_total).toFixed(2);
+            itensHtml += `
+                <div class="item">
+                    <div class="item-linha">
+                        <span class="item-qtd">${item.quantidade}x</span>
+                        <span class="item-nome">${item.item?.nome}</span>
+                        <span class="item-total">${valorTotal}</span>
+                    </div>
+                </div>
+            `;
+        });
+
+        printWindow.document.write(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <title>Comprovante - Mesa ${mesa.numero_mesa || 'Balcão'}</title>
+                <style>
+                    @page { size: 80mm auto; margin: 0; }
+                    * { box-sizing: border-box; margin: 0; padding: 0; }
+                    body { 
+                        font-family: 'Courier New', Courier, monospace; 
+                        width: 80mm; 
+                        padding: 5mm; 
+                        background: #fff; 
+                        color: #000;
+                        line-height: 1.2;
+                        font-size: 13px;
+                    }
+                    .center { text-align: center; }
+                    .right { text-align: right; }
+                    .bold { font-weight: bold; }
+                    
+                    /* Cabeçalho */
+                    .empresa-nome {
+                        font-size: 18px;
+                        font-weight: bold;
+                        text-transform: uppercase;
+                        margin-bottom: 5px;
+                    }
+                    .divisor {
+                        border-top: 1px dashed #000;
+                        margin: 8px 0;
+                    }
+                    
+                    /* Info */
+                    .info-linha {
+                        display: flex;
+                        justify-content: space-between;
+                        margin-bottom: 3px;
+                    }
+                    .alerta-nao-fiscal {
+                        text-align: center;
+                        font-weight: bold;
+                        margin: 10px 0;
+                        font-size: 12px;
+                    }
+                    
+                    /* Itens */
+                    .item {
+                        margin-bottom: 4px;
+                    }
+                    .item-linha {
+                        display: flex;
+                        justify-content: space-between;
+                    }
+                    .item-qtd {
+                        width: 15%;
+                    }
+                    .item-nome {
+                        width: 60%;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .item-total {
+                        width: 25%;
+                        text-align: right;
+                    }
+                    
+                    /* Totais */
+                    .totais {
+                        margin-top: 10px;
+                    }
+                    .total-linha {
+                        display: flex;
+                        justify-content: space-between;
+                        margin-bottom: 4px;
+                    }
+                    .total-destaque {
+                        font-size: 16px;
+                        font-weight: bold;
+                        margin-top: 5px;
+                        padding-top: 5px;
+                        border-top: 1px solid #000;
+                    }
+                    
+                    /* Pagamento (Simulado) */
+                    .pagamento-info {
+                        margin-top: 10px;
+                    }
+                    
+                    /* Rodapé */
+                    .footer {
+                        text-align: center;
+                        margin-top: 20px;
+                        padding-bottom: 15mm;
+                    }
+                    .footer-msg {
+                        font-weight: bold;
+                        margin-bottom: 5px;
+                    }
+                    .footer-sys {
+                        font-size: 10px;
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="center">
+                    <div class="empresa-nome">${empresaNome}</div>
+                    <div>CNPJ: 00.000.000/0001-00</div>
+                </div>
+                
+                <div class="divisor"></div>
+                
+                <div class="center bold">
+                    MESA ${mesa.numero_mesa || 'BALCÃO'}
+                </div>
+                <div class="info-linha">
+                    <span>Impresso em:</span>
+                    <span>${dataAtual} ${horaAtual}</span>
+                </div>
+                <div class="info-linha">
+                    <span>Atendente:</span>
+                    <span>${atendimento?.garcom?.name || 'Caixa'}</span>
+                </div>
+                
+                <div class="alerta-nao-fiscal">
+                    *** NAO E DOCUMENTO FISCAL ***
+                </div>
+                
+                <div class="divisor"></div>
+                
+                <div class="item-linha bold" style="margin-bottom: 5px;">
+                    <span class="item-qtd">QTD</span>
+                    <span class="item-nome">ITEM</span>
+                    <span class="item-total">TOTAL</span>
+                </div>
+                
+                ${itensHtml}
+                
+                <div class="divisor"></div>
+                
+                <div class="totais">
+                    <div class="total-linha">
+                        <span>Subtotal:</span>
+                        <span>${subtotalNum.toFixed(2)}</span>
+                    </div>
+                    <div class="total-linha">
+                        <span>Taxa de Serviço (10%):</span>
+                        <span>${taxaServicoNum.toFixed(2)}</span>
+                    </div>
+                    <div class="total-linha total-destaque">
+                        <span>TOTAL A PAGAR:</span>
+                        <span>${totalComTaxaNum.toFixed(2)}</span>
+                    </div>
+                </div>
+                
+                ${troco > 0 && paymentMethod === 'dinheiro' ? `
+                <div class="divisor"></div>
+                <div class="pagamento-info">
+                    <div class="total-linha">
+                        <span>Valor Recebido:</span>
+                        <span>${parseFloat(amountReceived).toFixed(2)}</span>
+                    </div>
+                    <div class="total-linha bold">
+                        <span>TROCO:</span>
+                        <span>${troco.toFixed(2)}</span>
+                    </div>
+                </div>
+                ` : ''}
+
+                <div class="divisor"></div>
+                
+                <div class="footer">
+                    <div class="footer-msg">OBRIGADO E VOLTE SEMPRE!</div>
+                    <div class="footer-sys">RestPro - Sistema de Gestão</div>
+                </div>
+            </body>
+            </html>
+        `);
+        printWindow.document.close();
+        setTimeout(() => { printWindow.print(); printWindow.close(); }, 500);
     };
 
     return (

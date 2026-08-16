@@ -26,3 +26,7 @@ database/*.sqlite.bak-*
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Backups locais de banco (nunca versionar)
+storage/backups/*.sql
+backup_antes_seeder_*.sql

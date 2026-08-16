@@ -1,6 +1,7 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
 import { Head, router, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
+import { useConfirm } from '@/Components/ConfirmModal';
 import { Settings, Plus, Edit2, Trash2, X, Printer, Check, Circle, AlertCircle } from 'lucide-react';
 
 const CORES_PREENCHIDAS = [
@@ -69,10 +70,11 @@ export default function SetoresIndex({ auth, setores }) {
         }
     };
 
-    const handleDelete = (setor) => {
-        if (confirm(`Excluir setor "${setor.nome}"?`)) {
-            router.delete(route('cadastros.setores.destroy', setor.id));
-        }
+    const confirm = useConfirm();
+
+    const handleDelete = async (setor) => {
+        const ok = await confirm({ title: 'Excluir Setor', message: `Excluir setor "${setor.nome}"?`, confirmText: 'Excluir', variant: 'danger' });
+        if (ok) router.delete(route('cadastros.setores.destroy', setor.id));
     };
 
     const handleToggleAtivo = (setor) => {

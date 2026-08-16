@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useConfirm } from '@/Components/ConfirmModal';
 import { router, useForm } from '@inertiajs/react';
 import DashboardLayout from '@/Layouts/DashboardLayout';
 import { 
@@ -106,10 +107,11 @@ export default function ReservasIndex({ auth, reservas, mesas, clientes }) {
         router.post(`/reservas/${reserva.id}/concluir`);
     };
 
-    const handleDelete = (reserva) => {
-        if (confirm('Deseja realmente excluir esta reserva?')) {
-            router.delete(`/reservas/${reserva.id}`);
-        }
+    const confirm = useConfirm();
+
+    const handleDelete = async (reserva) => {
+        const ok = await confirm({ title: 'Excluir Reserva', message: 'Deseja realmente excluir esta reserva?', confirmText: 'Excluir', variant: 'danger' });
+        if (ok) router.delete(`/reservas/${reserva.id}`);
     };
 
     const handleClienteChange = (clienteId) => {

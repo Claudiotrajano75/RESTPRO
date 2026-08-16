@@ -7,49 +7,126 @@ use App\Models\Categoria;
 use App\Models\Empresa;
 use App\Models\EstoqueItem;
 use App\Models\Mesa;
+use App\Models\Setor;
 use Illuminate\Database\Seeder;
 
 /**
- * Popula uma empresa especifica com dados de demo (categorias, produtos,
- * mesas e ingredientes). Use sempre passando o slug da empresa-alvo:
+ * Popula uma empresa específica com dados de demo (setores, categorias,
+ * produtos, mesas, estoque e contas a pagar).
  *
- *   php artisan db:seed --class=EmpresaDadosDemoSeeder \
- *     --no-interaction --force \
- *     --provider=... NAO da! Use a env var abaixo:
+ * Aceita EMPRESA_ID ou EMPRESA_SLUG como variável de ambiente:
  *
- *   $env:EMPRESA_SLUG="restaurante-bom-sabor"; php artisan db:seed --class=EmpresaDadosDemoSeeder
+ *   Por ID (mais simples):
+ *     PowerShell: $env:EMPRESA_ID=4; php artisan db:seed --class=EmpresaDadosDemoSeeder
+ *     CMD:        set EMPRESA_ID=4 && php artisan db:seed --class=EmpresaDadosDemoSeeder
  *
- * Tudo e idempotente (updateOrCreate) — pode rodar de novo sem duplicar.
+ *   Por Slug:
+ *     PowerShell: $env:EMPRESA_SLUG="Picanha-e-Cia"; php artisan db:seed --class=EmpresaDadosDemoSeeder
+ *     CMD:        set EMPRESA_SLUG=Picanha-e-Cia && php artisan db:seed --class=EmpresaDadosDemoSeeder
  *
- * Atencao: NAO use o DatabaseSeeder antigo, que cria registros com
- * empresa_id = NULL e acaba sobrescrevendo dados existentes.
+ * Tudo é idempotente (updateOrCreate) — pode rodar múltiplas vezes sem duplicar.
  */
 class EmpresaDadosDemoSeeder extends Seeder
 {
     public function run(): void
     {
-        $slug = env('EMPRESA_SLUG');
+        $empresa = $this->resolverEmpresa();
 
-        if (! $slug) {
-            $this->command->error('Defina a variavel de ambiente EMPRESA_SLUG antes de rodar.');
-            $this->command->error('Exemplo (PowerShell): $env:EMPRESA_SLUG="restaurante-bom-sabor"');
-            return;
-        }
-
-        $empresa = Empresa::where('slug', $slug)->first();
         if (! $empresa) {
-            $this->command->error("Empresa com slug '{$slug}' nao encontrada.");
             return;
         }
 
         $this->command->info("Populando dados de demo para: {$empresa->nome} (id: {$empresa->id})");
 
+        $this->seedSetores($empresa);
         $this->seedCategorias($empresa);
         $this->seedProdutos($empresa);
         $this->seedMesas($empresa);
         $this->seedIngredientes($empresa);
+        $this->seedContasPagar($empresa);
 
         $this->command->info('Concluido.');
+    }
+
+    /**
+     * Resolve a empresa pelo ID ou Slug informado via variável de ambiente.
+     * Prioridade: EMPRESA_ID > EMPRESA_SLUG
+     */
+    private function resolverEmpresa(): ?Empresa
+    {
+        $id   = env('EMPRESA_ID');
+        $slug = env('EMPRESA_SLUG');
+
+        if ($id) {
+            $empresa = Empresa::find($id);
+            if (! $empresa) {
+                $this->command->error("Empresa com id={$id} não encontrada.");
+                $this->listarEmpresas();
+                return null;
+            }
+            return $empresa;
+        }
+
+        if ($slug) {
+            $empresa = Empresa::where('slug', $slug)->first();
+            if (! $empresa) {
+                $this->command->error("Empresa com slug='{$slug}' não encontrada.");
+                $this->listarEmpresas();
+                return null;
+            }
+            return $empresa;
+        }
+
+        // Nenhuma variável foi definida — mostrar ajuda
+        $this->command->error('');
+        $this->command->error('  Informe EMPRESA_ID ou EMPRESA_SLUG antes de rodar.');
+        $this->command->error('');
+        $this->command->info('  Exemplos (PowerShell):');
+        $this->command->info('    $env:EMPRESA_ID=4; php artisan db:seed --class=EmpresaDadosDemoSeeder');
+        $this->command->info('    $env:EMPRESA_SLUG="Picanha-e-Cia"; php artisan db:seed --class=EmpresaDadosDemoSeeder');
+        $this->command->error('');
+        $this->listarEmpresas();
+
+        return null;
+    }
+
+    /** Lista todas as empresas disponíveis para facilitar a escolha */
+    private function listarEmpresas(): void
+    {
+        $this->command->info('');
+        $this->command->info('  Empresas disponíveis:');
+        $this->command->info('  ' . str_repeat('-', 55));
+        $this->command->info('  ID  | Slug                          | Nome');
+        $this->command->info('  ' . str_repeat('-', 55));
+
+        Empresa::orderBy('id')->each(function (Empresa $e) {
+            $this->command->info(sprintf(
+                '  %-3d | %-30s | %s',
+                $e->id,
+                $e->slug,
+                $e->nome
+            ));
+        });
+
+        $this->command->info('  ' . str_repeat('-', 55));
+        $this->command->info('');
+    }
+
+    private function seedSetores(Empresa $empresa): void
+    {
+        $setores = [
+            ['nome' => 'Cozinha', 'cor' => '#EF4444', 'icone' => 'flame', 'ordem' => 1],
+            ['nome' => 'Bar',     'cor' => '#3B82F6', 'icone' => 'wine',  'ordem' => 2],
+        ];
+
+        foreach ($setores as $setor) {
+            Setor::withoutGlobalScopes()->updateOrCreate(
+                ['nome' => $setor['nome'], 'empresa_id' => $empresa->id],
+                array_merge($setor, ['empresa_id' => $empresa->id, 'ativo' => true])
+            );
+        }
+
+        $this->command->info('  - ' . count($setores) . ' setores (Cozinha + Bar)');
     }
 
     private function seedCategorias(Empresa $empresa): void
@@ -176,5 +253,101 @@ class EmpresaDadosDemoSeeder extends Seeder
         }
 
         $this->command->info('  - ' . count($ingredientes) . ' ingredientes');
+    }
+
+    private function seedContasPagar(Empresa $empresa): void
+    {
+        $contas = [
+            [
+                'descricao' => 'Aluguel do Imóvel',
+                'categoria' => 'fixo',
+                'valor' => 3500.00,
+                'vencimento' => now()->startOfMonth()->addDays(9), // dia 10
+                'pago_em' => now()->startOfMonth()->addDays(9),
+                'forma_pagamento' => 'pix',
+                'recorrente' => true,
+            ],
+            [
+                'descricao' => 'Energia Elétrica (Copel)',
+                'categoria' => 'variavel',
+                'valor' => 850.00,
+                'vencimento' => now()->startOfMonth()->addDays(14), // dia 15
+                'pago_em' => now()->startOfMonth()->addDays(14),
+                'forma_pagamento' => 'boleto',
+                'recorrente' => true,
+            ],
+            [
+                'descricao' => 'Internet Fibra',
+                'categoria' => 'fixo',
+                'valor' => 150.00,
+                'vencimento' => now()->startOfMonth()->addDays(4), // dia 5
+                'pago_em' => now()->startOfMonth()->addDays(4),
+                'forma_pagamento' => 'pix',
+                'recorrente' => true,
+            ],
+            [
+                'descricao' => 'Fornecedor de Bebidas AMBEV',
+                'categoria' => 'fornecedor',
+                'valor' => 2400.00,
+                'vencimento' => now()->startOfMonth()->addDays(19), // dia 20
+                'pago_em' => now()->startOfMonth()->addDays(19),
+                'forma_pagamento' => 'transferencia',
+                'recorrente' => false,
+            ],
+            [
+                'descricao' => 'Salário Cozinheiro Principal',
+                'categoria' => 'pessoal',
+                'valor' => 2800.00,
+                'vencimento' => now()->startOfMonth()->addDays(4), // dia 5
+                'pago_em' => now()->startOfMonth()->addDays(4),
+                'forma_pagamento' => 'transferencia',
+                'recorrente' => true,
+            ],
+            [
+                'descricao' => 'Salário Auxiliar de Cozinha',
+                'categoria' => 'pessoal',
+                'valor' => 1800.00,
+                'vencimento' => now()->startOfMonth()->addDays(4), // dia 5
+                'pago_em' => now()->startOfMonth()->addDays(4),
+                'forma_pagamento' => 'transferencia',
+                'recorrente' => true,
+            ],
+            [
+                'descricao' => 'Taxa de Lixo Municipal',
+                'categoria' => 'impostos',
+                'valor' => 320.00,
+                'vencimento' => now()->addDays(5),
+                'pago_em' => null,
+                'forma_pagamento' => null,
+                'recorrente' => false,
+            ],
+            [
+                'descricao' => 'Manutenção do Forno de Pizza',
+                'categoria' => 'manutencao',
+                'valor' => 450.00,
+                'vencimento' => now()->subDays(3),
+                'pago_em' => null,
+                'forma_pagamento' => null,
+                'recorrente' => false,
+            ],
+            [
+                'descricao' => 'Campanha do Instagram e Facebook',
+                'categoria' => 'marketing',
+                'valor' => 600.00,
+                'vencimento' => now()->addDays(12),
+                'pago_em' => null,
+                'forma_pagamento' => null,
+                'recorrente' => true,
+            ],
+        ];
+
+        foreach ($contas as $conta) {
+            \App\Models\ContaPagar::withoutGlobalScopes()->updateOrCreate(
+                ['descricao' => $conta['descricao'], 'empresa_id' => $empresa->id],
+                $conta + ['empresa_id' => $empresa->id]
+            );
+        }
+
+        $this->command->info('  - ' . count($contas) . ' contas a pagar');
     }
 }

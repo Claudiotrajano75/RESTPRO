@@ -1,6 +1,8 @@
 import DashboardLayout from '@/Layouts/DashboardLayout';
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState, useEffect } from 'react';
+import { useConfirm } from '@/Components/ConfirmModal';
+    
 import { Plus, Armchair, Users, UtensilsCrossed, ArrowRightLeft, X, CalendarCheck, GitMerge, QrCode } from 'lucide-react';
 import { subscribeKds, unsubscribeKds } from '@/utils/realtime';
 
@@ -311,7 +313,7 @@ export default function MesasIndex({ auth, mesas, errors }) {
                                             <button
                                                 onClick={(e) => { 
                                                     e.stopPropagation(); 
-                                                    if (confirm(`Desagrupar Mesa ${mesa.numero_mesa}?`)) {
+                                                    if (confirmDel(`Desagrupar Mesa ${mesa.numero_mesa}?`)) {
                                                         const form = document.createElement('form');
                                                         form.method = 'POST';
                                                         form.action = route('mesas.desagrupar', mesa.id);

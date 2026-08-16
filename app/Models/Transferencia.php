@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Transferencia extends Model
 {
-    use HasUuids;
+    use Tenantable, HasUuids;
 
     protected $table = 'transferencias';
 
@@ -20,6 +21,7 @@ class Transferencia extends Model
         'usuario_id',
         'tipo',
         'valor_transferido',
+        'empresa_id',
     ];
 
     protected $casts = [

@@ -8,6 +8,8 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Session\TokenMismatchException;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -29,6 +31,12 @@ return Application::configure(basePath: dirname(__DIR__))
             AddLinkHeadersForPreloadedAssets::class,
         ]);
 
+        // IMPORTANTE: NÃO excetuar o XSRF-TOKEN da criptografia de cookies.
+        // O Laravel SEMPRE tenta decriptar o cabeçalho X-XSRF-TOKEN recebido.
+        // Se o cookie XSRF-TOKEN não for criptografado no navegador, a decriptação
+        // falhará com DecryptException, resultando em token vazio e erro 419 (Página Expirada).
+        // \Illuminate\Cookie\Middleware\EncryptCookies::except('XSRF-TOKEN');
+
         // Alias para middlewares multi-tenant
         $middleware->alias([
             'tenant.active' => EnsureTenantActive::class,
@@ -37,6 +45,25 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Log detalhado do 419 para diagnostico. Remover apos resolver.
+        $exceptions->render(function (TokenMismatchException $e, Request $request) {
+            Log::warning('419 TokenMismatch', [
+                'url'              => $request->fullUrl(),
+                'method'           => $request->method(),
+                'session_id'       => $request->session()->getId(),
+                'token_session'    => $request->session()->token(),
+                'token_header'     => $request->header('X-XSRF-TOKEN') ?? 'none',
+                'token_csrf'       => $request->header('X-CSRF-TOKEN') ?? 'none',
+                'token_body'       => $request->input('_token') ?? 'none',
+                'has_cookie'       => $request->hasCookie(config('session.cookie')) ? 'yes' : 'no',
+                'cookie_value'     => substr($request->cookie(config('session.cookie')) ?? '', 0, 20) . '...',
+                'ip'               => $request->ip(),
+                'user_agent'       => $request->userAgent(),
+            ]);
+            // Deixa o Laravel tratar normalmente (mostra 419)
+            return null;
+        });
+
         $exceptions->render(function (NotFoundHttpException $e, Request $request) {
             $previous = $e->getPrevious();
 

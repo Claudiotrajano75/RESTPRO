@@ -2,12 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class PedidoItem extends Model
 {
-    use HasFactory, \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use Tenantable, HasFactory, \Illuminate\Database\Eloquent\Concerns\HasUuids;
 
     protected $table = 'pedido_itens';
 
@@ -15,13 +16,15 @@ class PedidoItem extends Model
         'pedido_id', 'item_id', 'quantidade', 'preco_unitario',
         'valor_total', 'observacoes', 'setor', 'status_kds',
         'iniciado_em', 'pronto_em', 'cancelado_em', 
-        'motivo_cancelamento', 'cancelado_por',
+        'motivo_cancelamento', 'cancelado_por', 'empresa_id',
+        'impresso_em', 'quantidade_impressa',
     ];
 
     protected $casts = [
         'iniciado_em' => 'datetime',
         'pronto_em' => 'datetime',
         'cancelado_em' => 'datetime',
+        'impresso_em' => 'datetime',
     ];
 
     public function pedido()

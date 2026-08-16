@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
 use App\Helpers\ConfigHelper;
 use App\Http\Requests\Pdv\ProcessarPagamentoRequest;
 use App\Models\Atendimento;
@@ -25,7 +26,7 @@ class FechamentoController extends Controller
 
     public function show(Pedido $pedido)
     {
-        $pedido->load(['itens.item', 'mesa', 'garcom']);
+        $pedido->load(['itens.item.estoqueItem', 'itens.item', 'mesa', 'garcom']);
 
         $atendimento = Atendimento::where('mesa_id', $pedido->mesa_id)
             ->whereNull('encerrado_em')
@@ -132,14 +133,37 @@ class FechamentoController extends Controller
                     'total'        => $totalComTaxa,
                 ]);
 
+                // Dar baixa no estoque (bebidas via estoque_item_id, ingredientes via Ficha Técnica)
+                $resultadoBaixa = $this->estoqueService->baixarEstoque($pedido, auth()->id());
+
+                if (! empty($resultadoBaixa['alertas'])) {
+                    \Illuminate\Support\Facades\Log::warning(
+                        '[FechamentoController] Baixa de estoque com alertas',
+                        ['pedido_id' => $pedido->id, 'alertas' => $resultadoBaixa['alertas']]
+                    );
+                }
+
                 // Verificar se ainda há outras comandas abertas nesta mesa
                 $comandasAbertas = Pedido::where('mesa_id', $pedido->mesa_id)
                     ->whereIn('status', ['pendente', 'em_preparo'])
                     ->count();
 
                 if ($comandasAbertas === 0) {
-                    // Última comanda: libera a mesa e encerra o atendimento
-                    $pedido->mesa->update(['status' => 'livre']);
+                    // Última comanda: libera a mesa, encerra o atendimento e desagrega
+                    $mesaPrincipal = $pedido->mesa->mesaAgrupada;
+
+                    $pedido->mesa->update([
+                        'status' => 'livre',
+                        'mesa_agrupada_id' => null,
+                        'is_principal' => false,
+                    ]);
+
+                    if ($mesaPrincipal) {
+                        $outrasAgrupadas = \App\Models\Mesa::where('mesa_agrupada_id', $mesaPrincipal->id)->count();
+                        if ($outrasAgrupadas === 0) {
+                            $mesaPrincipal->update(['is_principal' => false]);
+                        }
+                    }
 
                     if ($atendimento) {
                         $atendimento->update([
@@ -182,6 +206,8 @@ class FechamentoController extends Controller
             }
 
             DB::commit();
+
+            broadcast(new DashboardUpdatedEvent($pedido->empresa_id));
 
             $comandasRestantes = Pedido::where('mesa_id', $pedido->mesa_id)
                 ->whereIn('status', ['pendente', 'em_preparo'])

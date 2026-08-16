@@ -33,3 +33,47 @@ export function unsubscribeGarcomAlertas(empresaId) {
     if (!window.Echo || !empresaId) return;
     window.Echo.leaveChannel(garcomAlertasName(empresaId));
 }
+
+/**
+ * Escuta as atualizações do dashboard em tempo real.
+ */
+export function subscribeDashboard(empresaId, callback) {
+    if (!window.Echo || !empresaId) return null;
+    const channel = window.Echo.private(`empresa.${empresaId}.dashboard`);
+    channel.listen('.dashboard.updated', callback);
+    return channel;
+}
+
+export function unsubscribeDashboard(empresaId) {
+    if (!window.Echo || !empresaId) return;
+    window.Echo.leave(`private-empresa.${empresaId}.dashboard`);
+}
+
+/**
+ * Escuta eventos de item pronto no canal de alertas do garçom.
+ */
+export function subscribeItemPronto(empresaId, callback) {
+    if (!window.Echo || !empresaId) return null;
+    const channel = window.Echo.channel(garcomAlertasName(empresaId));
+    channel.listen('.item.pronto', callback);
+    return channel;
+}
+
+export function unsubscribeItemPronto(empresaId) {
+    if (!window.Echo || !empresaId) return;
+    window.Echo.leaveChannel(garcomAlertasName(empresaId));
+}
+
+/**
+ * Canais do Cardápio QR — público, escopado pelo código QR da mesa.
+ * O cliente escuta este canal para ver atualizações em tempo real.
+ */
+export function subscribeMesaQR(codigoMesa) {
+    if (!window.Echo || !codigoMesa) return null;
+    return window.Echo.channel(`mesa.${codigoMesa}.status`);
+}
+
+export function unsubscribeMesaQR(codigoMesa) {
+    if (!window.Echo || !codigoMesa) return;
+    window.Echo.leaveChannel(`mesa.${codigoMesa}.status`);
+}

@@ -2,15 +2,18 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Model;
 
 class Configuracao extends Model
 {
+    use Tenantable;
+
     protected $table = 'configuracoes';
 
     public $timestamps = false;
 
-    protected $fillable = ['chave', 'valor', 'tipo', 'descricao'];
+    protected $fillable = ['chave', 'valor', 'tipo', 'descricao', 'empresa_id'];
 
     public function getValorAttribute($value)
     {
@@ -36,9 +39,14 @@ class Configuracao extends Model
         }
     }
 
-    public static function get(string $chave, $default = null)
+    public static function get(string $chave, $default = null, ?int $empresaId = null)
     {
-        $config = static::where('chave', $chave)->first();
+        $query = static::query();
+        if ($empresaId) {
+            $query->withoutGlobalScope(\App\Scopes\EmpresaScope::class)
+                  ->where('empresa_id', $empresaId);
+        }
+        $config = $query->where('chave', $chave)->first();
 
         if (! $config) {
             return $default;
@@ -59,8 +67,13 @@ class Configuracao extends Model
         );
     }
 
-    public static function allConfigs(): array
+    public static function allConfigs(?int $empresaId = null): array
     {
-        return static::all()->pluck('valor', 'chave')->toArray();
+        $query = static::query();
+        if ($empresaId) {
+            $query->withoutGlobalScope(\App\Scopes\EmpresaScope::class)
+                  ->where('empresa_id', $empresaId);
+        }
+        return $query->get()->pluck('valor', 'chave')->toArray();
     }
 }

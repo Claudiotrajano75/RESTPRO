@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Log;
 
 class Auditoria extends Model
@@ -33,6 +34,11 @@ class Auditoria extends Model
         'dados_antes' => 'array',
         'dados_depois' => 'array',
     ];
+
+    public function empresa(): BelongsTo
+    {
+        return $this->belongsTo(Empresa::class);
+    }
 
     public static function registrar(array $dados): void
     {

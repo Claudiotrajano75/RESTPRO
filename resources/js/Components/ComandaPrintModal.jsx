@@ -205,11 +205,11 @@ export default function ComandaPrintModal({ isOpen, onClose, pedido, mesa }) {
             </html>
         `);
         printWindow.document.close();
-        setTimeout(() => { printWindow.print(); printWindow.close(); }, 500);
+        setTimeout(() => { printWindow.print(); printWindow.close(); }, 150);
     };
 
     const handleImprimirTodas = () => {
-        Object.keys(grupos).forEach((setor, index) => setTimeout(() => handleImprimir(setor), index * 300));
+        Object.keys(grupos).forEach((setor, index) => setTimeout(() => handleImprimir(setor), index * 80));
     };
 
     return (

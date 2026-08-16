@@ -2,12 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\Tenantable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 
 class Atendimento extends Model
 {
-    use HasUuids;
+    use Tenantable, HasUuids;
 
     protected $table = 'atendimentos';
 
@@ -18,6 +19,7 @@ class Atendimento extends Model
         'iniciado_em',
         'encerrado_em',
         'status',
+        'empresa_id',
     ];
 
     protected $casts = [

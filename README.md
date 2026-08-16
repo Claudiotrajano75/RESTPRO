@@ -100,6 +100,24 @@ Quando você estiver pronto para desenhar esses próximos módulos, a estrutura 
 para rodar o app dos garçons precisa esta rodando
 php artisan serve
 npm run build
-php artisan reverb:start 
-php artisan queue:work
+php artisan reverb:start --host=0.0.0.0 --port=8080
+php artisan queue:work --queue=default
+php artisan serve --host=0.0.0.0 --port=8000
+
+<!-- BUSCA E BAIXAR IMAGENS DO CARDAPIO -->
+php artisan cardapio:buscar-imagens --empresa=1
+
+// bash
+php artisan cardapio:gerar-codigos --empresa=5
+
+
+Credenciais de teste:
+  Super Admin: trajano75@hotmail.com / 230310
+  Admin empresa: admin@bomsabor.com / empresa123
+
+
+
+php artisan serve
+php artisan reverb:start --host=0.0.0.0 --port=8080
+php artisan queue:work --queue=default
 php artisan serve --host=0.0.0.0 --port=8000

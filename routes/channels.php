@@ -27,6 +27,19 @@ Broadcast::channel('empresa.{empresaId}.kds.{setor}', function ($user, $empresaI
     return (int) $user->empresa_id === (int) $empresaId;
 });
 
+// Dashboard em tempo real — privado por empresa
+Broadcast::channel('empresa.{empresaId}.dashboard', function ($user, $empresaId) {
+    if (! $user) {
+        return false;
+    }
+
+    if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
+        return true;
+    }
+
+    return (int) $user->empresa_id === (int) $empresaId;
+});
+
 // Canal genérico da empresa (usado por painéis admin que querem ouvir tudo)
 Broadcast::channel('empresa.{empresaId}', function ($user, $empresaId) {
     if (! $user) {

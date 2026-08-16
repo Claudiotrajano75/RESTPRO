@@ -18,6 +18,7 @@ class GarcomLoginController extends Controller
         // operacao normal (alguns dezenas no maximo). Expoe nomes/slugs
         // publicamente — a tela do app garcom e publica por design.
         $empresas = \App\Models\Empresa::where('ativa', true)
+            ->where('slug', '!=', 'super-admin')
             ->orderBy('nome')
             ->get(['nome', 'slug']);
 
@@ -245,6 +246,23 @@ class GarcomLoginController extends Controller
             $atendimento->update(['status' => 'encerrado', 'encerrado_em' => now()]);
         }
 
+        // Se o garçom abriu a mesa e saiu sem adicionar nenhum item,
+        // o pedido fica vazio (total = 0). Nesse caso, remove o pedido
+        // e reverte a mesa para 'livre' automaticamente.
+        $pedidoVazio = Pedido::where('mesa_id', $mesa->id)
+            ->whereIn('status', ['pendente', 'em_preparo'])
+            ->where('total', 0)
+            ->whereDoesntHave('itens', function ($q) {
+                $q->whereNull('cancelado_em');
+            })
+            ->first();
+
+        if ($pedidoVazio) {
+            $pedidoVazio->delete();
+            $mesa->update(['status' => 'livre']);
+        }
+
         return redirect()->route('garcom.app.index');
     }
+
 }

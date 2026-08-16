@@ -37,7 +37,7 @@ export default function Error({ status, message, details }) {
 
                 <div className="flex flex-col gap-3">
                     <Link
-                        href="/dashboard"
+                        href={window.location.pathname.startsWith('/superadmin') ? '/superadmin/dashboard' : '/dashboard'}
                         className="w-full bg-cobalt-500 text-white py-3 px-4 rounded-lg hover:bg-cobalt-600 transition-colors font-medium"
                     >
                         Voltar ao Dashboard

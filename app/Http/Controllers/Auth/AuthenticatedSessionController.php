@@ -33,6 +33,31 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
+        // Redirecionar conforme role do usuário
+        $user = $request->user();
+
+        // Evitar redirecionamento para endpoints de API/JSON no reload/intended do Inertia
+        $intended = session()->get('url.intended');
+        if ($intended) {
+            $apiEndpoints = [
+                '/caixa/atual',
+                '/caixa/movimentos',
+                '/api/',
+                '/estoque/alertas',
+                '/impressao/',
+            ];
+            foreach ($apiEndpoints as $endpoint) {
+                if (str_contains($intended, $endpoint)) {
+                    session()->forget('url.intended');
+                    break;
+                }
+            }
+        }
+        
+        if ($user->role === 'super_admin') {
+            return redirect()->intended(route('superadmin.dashboard', absolute: false));
+        }
+
         return redirect()->intended(route('dashboard', absolute: false));
     }
 

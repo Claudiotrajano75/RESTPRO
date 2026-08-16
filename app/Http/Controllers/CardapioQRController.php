@@ -2,17 +2,42 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DashboardUpdatedEvent;
+use App\Events\ItemStatusChangedEvent;
 use App\Models\CardapioItem;
 use App\Models\Categoria;
 use App\Models\Mesa;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 class CardapioQRController extends Controller
 {
+    /**
+     * Prefixo do cache do cardápio público.
+     */
+    private const CACHE_PREFIX = 'cardapio_';
+    private const CACHE_TTL = 300; // 5 minutos
+
+    /**
+     * Cache key para o cardápio de uma empresa.
+     */
+    public static function cacheKey(int $empresaId): string
+    {
+        return self::CACHE_PREFIX . $empresaId . '_categorias';
+    }
+
+    /**
+     * Invalida o cache do cardápio de uma empresa.
+     */
+    public static function forgetCache(int $empresaId): void
+    {
+        Cache::forget(self::cacheKey($empresaId));
+    }
+
     /**
      * Exibe o cardápio digital para o cliente (público)
      */
@@ -30,19 +55,18 @@ class CardapioQRController extends Controller
 
         $empresa = $mesa->empresa;
 
-        // Buscar categorias com seus itens (produtos) — filtra explicitamente
-        // por empresa_id no eager loading. Sem isso, a relação hasMany de
-        // Categoria->itens casa apenas pelo nome (string) da categoria, e
-        // como esta e uma rota publica (sem auth), o EmpresaScope global
-        // nao se aplica — entao itens de outras empresas com categoria de
-        // mesmo nome vazariam para o cliente.
-        $categorias = Categoria::where('empresa_id', $empresa->id)
-            ->with(['itens' => function ($query) use ($empresa) {
-                $query->where('empresa_id', $empresa->id)
-                    ->orderBy('nome');
-            }])
-            ->orderBy('nome')
-            ->get();
+        // Cardápio cacheado por 5 minutos para reduzir consultas ao banco.
+        // Invalida automaticamente quando produtos/categorias são alterados.
+        $categorias = Cache::remember(self::cacheKey($empresa->id), self::CACHE_TTL, function () use ($empresa) {
+            return Categoria::where('empresa_id', $empresa->id)
+                ->with(['itens' => function ($query) use ($empresa) {
+                    $query->where('empresa_id', $empresa->id)
+                        ->where('visivel_cardapio', true)
+                        ->orderBy('nome');
+                }])
+                ->orderBy('nome')
+                ->get();
+        });
 
         // Buscar TODAS as comandas abertas da mesa (não apenas a primeira)
         $comandasAbertas = Pedido::where('mesa_id', $mesa->id)
@@ -166,6 +190,8 @@ class CardapioQRController extends Controller
 
         // Disparar evento para KDS (WebSocket)
         broadcast(new \App\Events\PedidoItemAtualizadoEvent($pedido, $item, 'criado'));
+        broadcast(new ItemStatusChangedEvent($item));
+        broadcast(new DashboardUpdatedEvent($mesa->empresa_id));
 
         return response()->json([
             'success'  => true,
